@@ -8,8 +8,8 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="SNOP QBank">
-<title>Psychiatry Question Bank — SNOP</title>
+<meta name="apple-mobile-web-app-title" content="Q-Bank">
+<title>Q-Bank — Question Bank</title>
 
 <script>
   // Keep the login/signup switch available even if Firebase's module script fails.
@@ -86,6 +86,7 @@ html, body {
 .sb-logo { font-family: var(--mono); font-size: 11px; color: var(--teal); letter-spacing: .12em; text-transform: uppercase; margin-bottom: 4px; }
 .sb-title { font-size: 13px; font-weight: 600; color: var(--text); }
 .sb-count { font-family: var(--mono); font-size: 11px; color: var(--text3); margin-top: 2px; }
+.sb-subjects { border-bottom: 1px solid var(--border2); padding-bottom: 6px; margin-bottom: 2px; }
 .sb-scroll { flex: 1; overflow-y: auto; padding: 8px 0; }
 .sb-scroll::-webkit-scrollbar { width: 4px; }
 .sb-scroll::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
@@ -340,7 +341,7 @@ html, body {
   <div id="auth-screen" class="auth-container">
     <div id="login-offline" class="login-offline">📴 You are offline. Sign in once with an internet connection; after that the app also works offline.</div>
     <div class="auth-card" id="login-section">
-      <div class="sb-logo" style="text-align:center; margin-bottom:10px;">SNOP</div>
+      <div class="sb-logo" style="text-align:center; margin-bottom:10px;">Q-Bank</div>
       <h2>Login</h2>
       <form id="loginForm">
         <input type="email" id="email" placeholder="Email" required>
@@ -358,7 +359,7 @@ html, body {
     </div>
 
     <div class="auth-card" id="signup-section" style="display:none;">
-      <div class="sb-logo" style="text-align:center; margin-bottom:10px;">SNOP</div>
+      <div class="sb-logo" style="text-align:center; margin-bottom:10px;">Q-Bank</div>
       <h2>Create Account</h2>
       <form id="signupForm">
         <input type="email" id="signupEmail" placeholder="Email" required>
@@ -379,11 +380,13 @@ html, body {
   <div class="app" id="main-app">
     <aside class="sidebar" id="sidebar">
       <div class="sb-header">
-        <div class="sb-logo">SNOP · Psychiatry</div>
-        <div class="sb-title">Question Bank</div>
+        <div class="sb-logo">Q-Bank</div>
+        <div class="sb-title" id="sb-subject-title">Question Bank</div>
         <div class="sb-count" id="sb-total-count">Loading...</div>
       </div>
       <div class="sb-scroll">
+        <div class="sb-section-label">Subjects</div>
+        <ul id="sb-subjects" class="sb-subjects" style="list-style:none"></ul>
         <div class="sb-section-label" id="sb-section-label">Lectures</div>
         <ul id="sb-list" style="list-style:none"></ul>
       </div>
@@ -529,7 +532,56 @@ html, body {
   <script src="questions_data.js"></script>
 
   <script>
-    const LS_KEY = 'peds_progress_v1'; 
+    const LS_KEY = 'peds_progress_v1';   // storage keys keep their original names so existing progress/caches are never orphaned
+    // Subjects are data, not pages: this seed list is merged with the Firestore `subjects` collection
+    // (admins can add/rename subjects in Admin → Subjects). Lectures/questions/summaries carry a
+    // subjectId; legacy docs without one (the old single-subject bank) map to LEGACY_SUBJECT and
+    // are never shown in any subject.
+    const LEGACY_SUBJECT = '__legacy__';
+    const SEED_SUBJECTS = [
+        { id: 'urology', title: 'Urology', order: 0 },
+        { id: 'ophthalmology', title: 'Ophthalmology', order: 1 },
+        { id: 'orthopedics', title: 'Orthopedics', order: 2 },
+        { id: 'git_surgery', title: 'GIT Surgery', order: 3 },
+        { id: 'special_surgery', title: 'Special Surgery', order: 4 },
+        { id: 'emergency', title: 'Emergency', order: 5 }
+    ];
+    let SUBJECTS = SEED_SUBJECTS.slice();
+    let subjectMap = new Map(SEED_SUBJECTS.map(x => [x.id, { ...x }]));
+    let currentSubjectId = SEED_SUBJECTS[0].id;
+    const subjectById = id => SUBJECTS.find(x => x.id === id);
+    const subjectTitle = id => (subjectById(id || currentSubjectId) || {}).title || 'Question Bank';
+    function rebuildSubjects() {
+        SUBJECTS = [...subjectMap.values()].filter(x => !x.deleted)
+            .sort((a, b) => a.order - b.order || a.title.localeCompare(b.title));
+        if (!subjectById(currentSubjectId)) currentSubjectId = SUBJECTS.length ? SUBJECTS[0].id : SEED_SUBJECTS[0].id;
+    }
+    const scopedQuestions = () => safeAllQuestions.filter(q => q.subjectId === currentSubjectId);
+    const scopedLectures = () => LECT.filter(l => l.subjectId === currentSubjectId);
+    function updateSubjectHeader() {
+        const n = scopedQuestions().length;
+        document.getElementById('sb-subject-title').textContent = subjectTitle() + ' · Question Bank';
+        document.getElementById('sb-total-count').textContent = `${n} question${n === 1 ? '' : 's'}`;
+        document.title = subjectTitle() + ' Question Bank — Q-Bank';
+    }
+    function buildSubjectPicker() {
+        const counts = {}; safeAllQuestions.forEach(q => counts[q.subjectId] = (counts[q.subjectId] || 0) + 1);
+        document.getElementById('sb-subjects').innerHTML = SUBJECTS.map(x =>
+            `<li class="sb-item ${x.id === currentSubjectId ? 'active' : ''}" data-subj="${esc(x.id)}" onclick="selectSubject(this.dataset.subj)"><span class="sb-item-name">${esc(x.title)}</span><span class="sb-item-cnt">${counts[x.id] || 0}</span></li>`).join('');
+        updateSubjectHeader();
+    }
+    window.selectSubject = function(id) {
+        if (!subjectById(id) || id === currentSubjectId) { if (window.innerWidth < 768) closeSidebar(); return; }
+        if (exam) exitExam(true);
+        currentSubjectId = id;
+        filterLecture = null; filterSource = ''; filterType = '';
+        adm.f = { lecture: '', source: '', text: '' }; adm.editing = null; adm.sumEditing = null; adm.impLecture = '';
+        summariesCache = [];
+        buildSubjectPicker(); buildSourceButtons(); buildTypeButtons(); buildSidebar();
+        loadDeck(); recalculateSessionScore(); updateExamButton();
+        if (window.innerWidth < 768) closeSidebar();
+        scheduleSave();
+    };
     let deck = [], idx = 0, shuffleMode = true, filterLecture = null, filterSource = '', filterType = '';
     let writtenShown = new Set();
     let mcqAnswers = {}, sessionCorrect = 0, sessionWrong = 0, syncTimeout = null;
@@ -544,13 +596,13 @@ html, body {
         exam = null; examSaved = null; examHistory = [];
         // start every sign-in from a clean slate so a previous user's progress can never leak into the next one
         mcqAnswers = {}; wrongBank = []; questionNotes = {}; writtenShown = new Set();
-        filterLecture = null; filterSource = ''; filterType = ''; shuffleMode = true; idx = 0;
+        filterLecture = null; filterSource = ''; filterType = ''; shuffleMode = true; idx = 0; currentSubjectId = SEED_SUBJECTS[0].id;
         // Everything that needs the network runs in parallel, each with a timeout, and is skipped when the device is offline.
         const cloudP = (window._loadFromFirebase && online()) ? netTry(() => window._loadFromFirebase(), null) : Promise.resolve(null);
         const adminP = (window._fb && online()) ? netTry(() => window._fb.isAdmin(), false) : Promise.resolve(false);
         const [, admin, , cloud] = await Promise.all([loadQuestionBank(), adminP, loadAiConfig(), cloudP]);
         isAdmin = !!admin;
-        document.getElementById('sb-total-count').textContent = `${safeAllQuestions.length} MCQs`;
+        buildSubjectPicker();
         updateOfflineUi();
 
         const local = readLocalProgress();
@@ -560,15 +612,16 @@ html, body {
         
         if (data) {
             // Keep only progress that belongs to the current question bank (ignores ids/filters from the previous bank)
-            const validIds = new Set(allQuestionsFull.map(q => q.id));   // includes hidden ones so their progress is kept
-            const validLectures = new Set(safeAllQuestions.map(q => q.lecture));
+            if (subjectById(data.subjectId)) currentSubjectId = data.subjectId;
+            const validIds = new Set(allQuestionsFull.map(q => q.id));   // includes hidden/legacy ones so their progress is kept, just not shown
+            const validLectures = new Set(scopedQuestions().map(q => q.lecture));
             const keepValid = obj => Object.fromEntries(Object.entries(obj || {}).filter(([id]) => validIds.has(id)));
             mcqAnswers = keepValid(data.mcqAnswers);
             wrongBank = (data.wrongBank || []).filter(id => validIds.has(id));
             questionNotes = keepValid(data.questionNotes);
             filterLecture = validLectures.has(data.filterLecture) ? data.filterLecture : null;
             filterSource = getSources().includes(data.filterSource) ? data.filterSource : '';
-            filterType = (data.filterType === 'written' && safeAllQuestions.some(q => q.type === 'written')) || data.filterType === 'mcq' ? data.filterType : '';
+            filterType = (data.filterType === 'written' && scopedQuestions().some(q => q.type === 'written')) || data.filterType === 'mcq' ? data.filterType : '';
             shuffleMode = data.shuffleMode !== undefined ? data.shuffleMode : true;
             idx = parseInt(data.idx, 10);
             if (isNaN(idx)) idx = 0;
@@ -576,9 +629,9 @@ html, body {
             const ex = data.examSaved;
             if (ex && Array.isArray(ex.ids) && ex.ids.length) {
                 const answers = unpackAnswers(ex.ids, ex.a), ids = ex.ids.filter(id => validIds.has(id));
-                if (ids.length) examSaved = { ids, answers: Object.fromEntries(Object.entries(answers).filter(([id]) => validIds.has(id))), finished: false, t: ex.t || 0, s: ex.s || '', l: Array.isArray(ex.l) ? ex.l : [] };
+                if (ids.length && subjectById(ex.subjectId)) examSaved = { ids, answers: Object.fromEntries(Object.entries(answers).filter(([id]) => validIds.has(id))), finished: false, t: ex.t || 0, s: ex.s || '', l: Array.isArray(ex.l) ? ex.l : [], subjectId: ex.subjectId };
             }
-            examHistory = (Array.isArray(data.examHistory) ? data.examHistory : []).filter(h => h && Array.isArray(h.ids) && h.ids.length && Number.isFinite(h.c) && Number.isFinite(h.n)).slice(0, 30);
+            examHistory = (Array.isArray(data.examHistory) ? data.examHistory : []).filter(h => h && subjectById(h.subjectId) && Array.isArray(h.ids) && h.ids.length && Number.isFinite(h.c) && Number.isFinite(h.n)).slice(0, 30);
             
             document.querySelectorAll('[data-order]').forEach(b => b.classList.toggle('active', b.dataset.order === (shuffleMode ? 'random' : 'sequential')));
             const shuffleBtn = document.getElementById('btn-shuffle');
@@ -587,6 +640,7 @@ html, body {
         }
 
         if (needsPush) scheduleSave();
+        buildSubjectPicker();
         updateExamButton();
         buildSourceButtons();
         buildTypeButtons();
@@ -605,14 +659,14 @@ html, body {
     function recalculateSessionScore() {
         sessionCorrect = 0; sessionWrong = 0;
         for (const [id, ans] of Object.entries(mcqAnswers)) {
-            const q = safeAllQuestions.find(x => x.id === id);
+            const q = scopedQuestions().find(x => x.id === id);
             if (q) { if (ans === q.ans) sessionCorrect++; else sessionWrong++; }
         }
         updateScore();
     }
 
     function buildDeck() {
-        let cards = safeAllQuestions.slice();
+        let cards = scopedQuestions().slice();
         if (filterLecture) cards = cards.filter(c => c.lecture === filterLecture);
         if (filterSource) cards = cards.filter(c => c.source === filterSource);
         if (filterType) cards = cards.filter(c => (c.type || 'mcq') === filterType);
@@ -640,7 +694,9 @@ html, body {
     function renderCard() {
         const stage = document.getElementById('card-stage');
         if (!deck.length) {
-            stage.innerHTML = `<div class="empty-state"><h3>No questions found</h3><p>Change your filters or select a different lecture.</p><button class="btn-primary" onclick="clearFilters()" style="width:auto; margin-top:10px;">Clear Filters</button></div>`;
+            stage.innerHTML = scopedQuestions().length
+                ? `<div class="empty-state"><h3>No questions found</h3><p>Change your filters or select a different lecture.</p><button class="btn-primary" onclick="clearFilters()" style="width:auto; margin-top:10px;">Clear Filters</button></div>`
+                : `<div class="empty-state"><h3>No questions yet in ${esc(subjectTitle())}</h3><p>${isAdmin ? 'Add lectures and upload previous-exam questions from the Admin panel.' : 'Questions for this subject have not been added yet.'}</p></div>`;
             document.getElementById('prog-fill').style.width = '0%';
             return;
         }
@@ -705,7 +761,7 @@ html, body {
     }
     window.showModelAnswer = function(id) { writtenShown.add(id); renderCard(); };
     window.rateWritten = function(id, r) {
-        const c = safeAllQuestions.find(q => q.id === id); if (!c || c.type !== 'written' || exam || !'GPM'.includes(r)) return;
+        const c = scopedQuestions().find(q => q.id === id); if (!c || c.type !== 'written' || exam || !'GPM'.includes(r)) return;
         const prev = mcqAnswers[id];
         mcqAnswers[id] = r;
         if (r !== 'G') { if (!wrongBank.includes(id)) wrongBank.push(id); }
@@ -744,7 +800,7 @@ html, body {
     };
 
     window.pickAnswer = function(cardId, chosen, correct) {
-        const qq = safeAllQuestions.find(x => x.id === cardId);
+        const qq = scopedQuestions().find(x => x.id === cardId);
         if (exam || mcqAnswers[cardId] || (qq && qq.type === 'written')) return;
         mcqAnswers[cardId] = chosen;
         
@@ -773,11 +829,12 @@ html, body {
     function updateScore() {
         document.getElementById('score-c').textContent = sessionCorrect;
         document.getElementById('score-w').textContent = sessionWrong;
-        const totalItems = wrongBank.length + Object.keys(questionNotes).length;
+        const scopedIds = new Set(scopedQuestions().map(q => q.id));
+        const totalItems = wrongBank.filter(id => scopedIds.has(id)).length + Object.keys(questionNotes).filter(id => scopedIds.has(id)).length;
         document.getElementById('btn-notebook').textContent = `📓 Notebook${totalItems ? ' ('+totalItems+')' : ''}`;
     }
 
-    function updateTitle() { document.getElementById('deck-title').textContent = (filterLecture || 'All Questions') + (filterSource ? ' · ' + filterSource : '') + (filterType ? ' · ' + (filterType === 'written' ? 'Written' : 'MCQ') : ''); }
+    function updateTitle() { document.getElementById('deck-title').textContent = subjectTitle() + ' · ' + (filterLecture || 'All Questions') + (filterSource ? ' · ' + filterSource : '') + (filterType ? ' · ' + (filterType === 'written' ? 'Written' : 'MCQ') : ''); }
     function updateMeta() { document.getElementById('deck-meta').textContent = `${deck.length} questions`; }
 
     window.setSource = function(src) {
@@ -794,11 +851,11 @@ html, body {
     };
     // questions matching the source + type filters (the lecture list counts follow these)
     function poolQuestions() {
-        return safeAllQuestions.filter(q => (!filterSource || q.source === filterSource) && (!filterType || (q.type || 'mcq') === filterType));
+        return scopedQuestions().filter(q => (!filterSource || q.source === filterSource) && (!filterType || (q.type || 'mcq') === filterType));
     }
     function buildTypeButtons() {
         const box = byId('type-btns');
-        if (!safeAllQuestions.some(q => q.type === 'written')) { box.innerHTML = ''; filterType = ''; return; }   // only shown once written questions exist
+        if (!scopedQuestions().some(q => q.type === 'written')) { box.innerHTML = ''; filterType = ''; return; }   // only shown once written questions exist
         box.innerHTML = [['', 'Any type'], ['mcq', 'MCQ'], ['written', 'Written']].map(([v, l]) => `<button class="filter-btn" data-type="${v}" onclick="setType(this.dataset.type)">${l}</button>`).join('');
         syncTypeButtons();
     }
@@ -822,6 +879,7 @@ html, body {
         document.getElementById('sb-section-label').textContent = (filterSource || filterType) ? `Lectures · ${[filterSource, filterType === 'written' ? 'Written' : filterType === 'mcq' ? 'MCQ' : ''].filter(Boolean).join(' · ')}` : 'Lectures';
         let html = `<li class="sb-item sb-all ${!filterLecture ? 'active' : ''}" onclick="selectLecture(null)"><span class="sb-item-name">All Lectures</span><span class="sb-item-cnt">${pool.length}</span></li>`;
         lectures.forEach(lec => { html += `<li class="sb-item ${filterLecture === lec ? 'active' : ''}" data-lec="${esc(lec)}" onclick="selectLecture(this.dataset.lec)"><span class="sb-item-name">${esc(lec)}</span><span class="sb-item-cnt">${counts[lec]}</span></li>`; });
+        if (!lectures.length) html += `<li class="sb-item" style="cursor:default"><span class="sb-item-name">No lectures yet</span></li>`;
         list.innerHTML = html;
     }
 
@@ -830,7 +888,7 @@ html, body {
     window.closeSidebar = function() { document.getElementById('sidebar').classList.remove('open'); document.getElementById('sidebar-backdrop').classList.remove('open'); };
 
     window.showNotebookPanel = function() {
-        const notedIds = Object.keys(questionNotes);
+        const notedIds = Object.keys(questionNotes).filter(id => scopedQuestions().some(q => q.id === id));
         const notesContainer = document.getElementById('notes-list-container');
         document.getElementById('notes-list-title').textContent = `My Saved Notes (${notedIds.length})`;
         
@@ -839,7 +897,7 @@ html, body {
         } else {
             let notesHtml = ``;
             notedIds.forEach(id => {
-                const q = safeAllQuestions.find(x => x.id === id);
+                const q = scopedQuestions().find(x => x.id === id);
                 if (q) {
                     notesHtml += `<div class="wq-item" onclick="goToCard('${id}')">
                         <div class="wq-meta"><span class="wq-num">${esc(q.num)}</span><span class="wq-lec">${esc(q.lecture)}</span></div>
@@ -851,7 +909,7 @@ html, body {
             notesContainer.innerHTML = notesHtml;
         }
 
-        const wrongCards = safeAllQuestions.filter(c => wrongBank.includes(c.id));
+        const wrongCards = scopedQuestions().filter(c => wrongBank.includes(c.id));
         const wbContainer = document.getElementById('wrong-bank-list');
         document.getElementById('wrong-bank-title').textContent = `Permanent Wrong Bank (${wrongCards.length})`;
         
@@ -882,7 +940,7 @@ html, body {
     
     window.practiceWrong = function() {
         if (exam) exitExam(true);
-        const wrongCards = safeAllQuestions.filter(c => wrongBank.includes(c.id));
+        const wrongCards = scopedQuestions().filter(c => wrongBank.includes(c.id));
         if (!wrongCards.length) return;
         
         wrongCards.forEach(c => { delete mcqAnswers[c.id]; writtenShown.delete(c.id); });
@@ -894,7 +952,7 @@ html, body {
     };
 
     window.goToCard = function(cardId) {
-        const c = safeAllQuestions.find(q => q.id === cardId); if (!c) return;
+        const c = scopedQuestions().find(q => q.id === cardId); if (!c) return;
         if (exam) exitExam(true);
         filterLecture = c.lecture; filterSource = ''; filterType = ''; syncSourceButtons(); syncTypeButtons(); deck = buildDeck();
         idx = Math.max(0, deck.findIndex(q => q.id === cardId));
@@ -902,13 +960,14 @@ html, body {
     };
 
     window.showStats = function() {
-        const allAns = safeAllQuestions.filter(c => mcqAnswers[c.id]).length, correct = safeAllQuestions.filter(c => mcqAnswers[c.id] === c.ans).length, wrong = allAns - correct;
-        const lectures = [...new Set(safeAllQuestions.map(c => c.lecture))].sort();
+        const sq = scopedQuestions();
+        const allAns = sq.filter(c => mcqAnswers[c.id]).length, correct = sq.filter(c => mcqAnswers[c.id] === c.ans).length, wrong = allAns - correct;
+        const lectures = [...new Set(sq.map(c => c.lecture))].sort();
         
-        let html = `<div class="stats-grid"><div class="stat-box total"><div class="val">${allAns}</div><div class="lbl">Answered</div></div><div class="stat-box correct"><div class="val">${correct}</div><div class="lbl">Correct</div></div><div class="stat-box wrong"><div class="val">${wrongBank.length}</div><div class="lbl">In Wrong Bank</div></div></div><div class="section-title">By Lecture</div>`;
+        let html = `<div class="stats-grid"><div class="stat-box total"><div class="val">${allAns}</div><div class="lbl">Answered</div></div><div class="stat-box correct"><div class="val">${correct}</div><div class="lbl">Correct</div></div><div class="stat-box wrong"><div class="val">${sq.filter(c => wrongBank.includes(c.id)).length}</div><div class="lbl">In Wrong Bank</div></div></div><div class="section-title">By Lecture</div>`;
         
         lectures.forEach(lec => {
-            const lCards = safeAllQuestions.filter(c => c.lecture === lec);
+            const lCards = sq.filter(c => c.lecture === lec);
             const lAns = lCards.filter(c => mcqAnswers[c.id]).length, lCor = lCards.filter(c => mcqAnswers[c.id] === c.ans).length;
             const pct = lCards.length ? Math.round(lAns / lCards.length * 100) : 0;
             html += `<div class="lec-bar-row"><span class="lec-bar-name">${esc(lec)}</span><div class="lec-bar-track"><div class="lec-bar-fill" style="width:${pct}%"></div></div><span class="lec-bar-pct">${lCor}/${lCards.length}</span></div>`;
@@ -931,22 +990,25 @@ html, body {
 
     // NEW: Function to handle targeted progress resets
     window.clearSpecific = function(type) {
+        // Resets apply to the current subject only; other subjects' progress is untouched.
+        const ids = new Set(scopedQuestions().map(q => q.id)), subj = subjectTitle();
         let msg = "";
         if (type === 'answers') {
-            if (!confirm('Reset all your answered questions? Your notes and wrong bank will be kept.')) return;
-            mcqAnswers = {};
+            if (!confirm(`Reset your answered questions in ${subj}? Your notes and wrong bank will be kept.`)) return;
+            ids.forEach(id => delete mcqAnswers[id]);
             msg = "Answers reset!";
         } else if (type === 'wrong') {
-            if (!confirm('Clear your permanent Wrong Bank?')) return;
-            wrongBank = [];
+            if (!confirm(`Clear your permanent Wrong Bank for ${subj}?`)) return;
+            wrongBank = wrongBank.filter(id => !ids.has(id));
             msg = "Wrong bank cleared!";
         } else if (type === 'notes') {
-            if (!confirm('Delete ALL your saved notes? This cannot be undone.')) return;
-            questionNotes = {};
+            if (!confirm(`Delete ALL your saved notes in ${subj}? This cannot be undone.`)) return;
+            ids.forEach(id => delete questionNotes[id]);
             msg = "Notes deleted!";
         } else if (type === 'all') {
-            if (!confirm('Wipe EVERYTHING? Answers, notes, and wrong bank will be permanently deleted.')) return;
-            mcqAnswers = {}; wrongBank = []; questionNotes = {};
+            if (!confirm(`Wipe EVERYTHING in ${subj}? Answers, notes, and wrong bank for this subject will be permanently deleted.`)) return;
+            ids.forEach(id => { delete mcqAnswers[id]; delete questionNotes[id]; });
+            wrongBank = wrongBank.filter(id => !ids.has(id));
             msg = "All progress reset!";
         }
 
@@ -961,8 +1023,8 @@ html, body {
         setSyncDot('syncing');
         clearTimeout(syncTimeout);
         syncTimeout = setTimeout(async () => {
-            const dataToSave = { mcqAnswers, wrongBank, questionNotes, filterLecture, filterSource, filterType, shuffleMode, idx,
-                examSaved: examSaved ? { ids: examSaved.ids, a: packAnswers(examSaved.ids, examSaved.answers), t: examSaved.t || 0, s: examSaved.s || '', l: examSaved.l || [] } : null,
+            const dataToSave = { mcqAnswers, wrongBank, questionNotes, subjectId: currentSubjectId, filterLecture, filterSource, filterType, shuffleMode, idx,
+                examSaved: examSaved ? { ids: examSaved.ids, a: packAnswers(examSaved.ids, examSaved.answers), t: examSaved.t || 0, s: examSaved.s || '', l: examSaved.l || [], subjectId: examSaved.subjectId || currentSubjectId } : null,
                 examHistory };
             try { localStorage.setItem(lsKey(), JSON.stringify(dataToSave)); } catch(e) {}
             if (!online()) { setPending(true); setSyncDot('offline'); return; }       // saved on this device; synced automatically when back online
@@ -1013,21 +1075,22 @@ html, body {
     function docToQuestion(x) {
         const lec = lectureById(x.lectureId), written = x.type === 'written';
         // A written question has no choices; its model answer is shown on request and (optionally) self-rated G(ot it) / P(artly) / M(issed).
-        return { id: x.id, lectureId: x.lectureId || '', lecture: lec ? lec.title : (x.lecture || 'Other'),
+        // Subject is authoritative from the lecture; legacy docs with neither map to the hidden legacy bucket.
+        return { id: x.id, subjectId: (lec && lec.subjectId) || x.subjectId || LEGACY_SUBJECT, lectureId: x.lectureId || '', lecture: lec ? lec.title : (x.lecture || 'Other'),
             order: Number(x.order) || 0, source: String(x.source || 'Lecture').trim(), type: written ? 'written' : 'mcq',
             q: x.q || '', modelAnswer: written ? (x.modelAnswer || '') : '',
             choices: written ? [] : (Array.isArray(x.choices) ? x.choices : []), ans: written ? 'G' : (x.ans || 'A'),
             reason: x.reason || '', ref: x.ref || '', diff: x.diff || '', hidden: !!x.hidden };
     }
     function questionToDoc(q) {
-        return { lectureId: q.lectureId, lecture: q.lecture, source: q.source, type: q.type === 'written' ? 'written' : 'mcq', q: q.q,
+        return { subjectId: q.subjectId || currentSubjectId, lectureId: q.lectureId, lecture: q.lecture, source: q.source, type: q.type === 'written' ? 'written' : 'mcq', q: q.q,
             modelAnswer: q.modelAnswer || '', choices: q.choices || [], ans: q.ans, reason: q.reason || '', ref: q.ref || '', diff: q.diff || '',
             hidden: !!q.hidden, order: q.order };
     }
     function rebuildBank() {
         const lecPos = id => LECT.findIndex(l => l.id === id);
         allQuestionsFull = [...bankMap.values()].filter(q => lectureById(q.lectureId))
-            .map(q => { q.lecture = lectureById(q.lectureId).title; return q; })
+            .map(q => { q.lecture = lectureById(q.lectureId).title; q.subjectId = lectureById(q.lectureId).subjectId || LEGACY_SUBJECT; return q; })
             .sort((a, b) => lecPos(a.lectureId) - lecPos(b.lectureId) || a.order - b.order);
         const counter = {};
         allQuestionsFull.forEach(q => {
@@ -1039,16 +1102,20 @@ html, body {
     }
     async function loadQuestionBank() {
         bankMap = new Map((typeof ALL_QUESTIONS !== 'undefined' ? ALL_QUESTIONS : []).map(q => [q.id, { ...q }]));
-        lecMap = new Map(BASE_LECTURES.map(l => [l.id, { id: l.id, title: l.title, order: l.order }]));
-        let cache = { lastSync: SEED, items: {}, lecSync: SEED, lecs: {} };
+        lecMap = new Map(BASE_LECTURES.map(l => [l.id, { id: l.id, title: l.title, order: l.order, subjectId: l.subjectId || LEGACY_SUBJECT }]));
+        subjectMap = new Map(SEED_SUBJECTS.map(x => [x.id, { ...x }]));
+        let cache = { lastSync: SEED, items: {}, lecSync: SEED, lecs: {}, subjects: {} };
         try {
             const raw = JSON.parse(localStorage.getItem(QCACHE_KEY) || 'null');
-            if (raw && raw.items && raw.lastSync >= SEED) cache = { lastSync: raw.lastSync, items: raw.items, lecSync: raw.lecSync >= SEED ? raw.lecSync : SEED, lecs: raw.lecs || {} };
+            if (raw && raw.items && raw.lastSync >= SEED) cache = { lastSync: raw.lastSync, items: raw.items, lecSync: raw.lecSync >= SEED ? raw.lecSync : SEED, lecs: raw.lecs || {}, subjects: raw.subjects || {} };
         } catch (e) {}
+        Object.values(cache.subjects).forEach(x => { if (x && x.id) subjectMap.set(x.id, { id: x.id, title: x.title || x.id, order: Number(x.order) || 0, deleted: !!x.deleted }); });
+        rebuildSubjects();
         if (window._fb && online()) {
             const qP = withTimeout(Promise.resolve().then(() => window._fb.fetchQuestionsSince(cache.lastSync)));
             const lP = withTimeout(Promise.resolve().then(() => window._fb.fetchLecturesSince(cache.lecSync)));
-            qP.catch(() => {}); lP.catch(() => {});
+            const sP = window._fb.fetchSubjects ? withTimeout(Promise.resolve().then(() => window._fb.fetchSubjects())) : Promise.resolve([]);
+            qP.catch(() => {}); lP.catch(() => {}); sP.catch(() => {});
             try {
                 const fresh = await qP;
                 fresh.forEach(x => { cache.items[x.id] = x; if (x.updatedMs > cache.lastSync) cache.lastSync = x.updatedMs; });
@@ -1057,23 +1124,29 @@ html, body {
                 const freshL = await lP;
                 freshL.forEach(x => { cache.lecs[x.id] = x; if (x.updatedMs > cache.lecSync) cache.lecSync = x.updatedMs; });
             } catch (e) { console.warn('Lecture updates unavailable, using bundled/cached lectures:', e.message); }
+            try {
+                const freshS = await sP;
+                (freshS || []).forEach(x => { if (x && x.id) cache.subjects[x.id] = x; });
+            } catch (e) { console.warn('Subject list unavailable, using seeded/cached subjects:', e.message); }
             try { localStorage.setItem(QCACHE_KEY, JSON.stringify(cache)); } catch (e) {}
         }
-        Object.values(cache.lecs).forEach(x => { if (x.deleted) lecMap.delete(x.id); else lecMap.set(x.id, { id: x.id, title: x.title || 'Untitled', order: Number(x.order) || 0 }); });
+        Object.values(cache.subjects).forEach(x => { if (x && x.id) subjectMap.set(x.id, { id: x.id, title: x.title || x.id, order: Number(x.order) || 0, deleted: !!x.deleted }); });
+        rebuildSubjects();
+        Object.values(cache.lecs).forEach(x => { if (x.deleted) lecMap.delete(x.id); else lecMap.set(x.id, { id: x.id, title: x.title || 'Untitled', order: Number(x.order) || 0, subjectId: x.subjectId || LEGACY_SUBJECT }); });
         rebuildLectures();
         Object.values(cache.items).forEach(x => { if (x.deleted) bankMap.delete(x.id); else bankMap.set(x.id, docToQuestion(x)); });
         rebuildBank();
     }
     function refreshAfterBankChange() {
         if (filterSource && !getSources().includes(filterSource)) filterSource = '';
-        if (filterLecture && !safeAllQuestions.some(q => q.lecture === filterLecture && (!filterSource || q.source === filterSource))) filterLecture = null;
-        byId('sb-total-count').textContent = `${safeAllQuestions.length} MCQs`;
+        if (filterLecture && !scopedQuestions().some(q => q.lecture === filterLecture && (!filterSource || q.source === filterSource))) filterLecture = null;
+        buildSubjectPicker();
         buildSourceButtons(); buildTypeButtons(); buildSidebar(); if (!exam) loadDeck(true);
     }
 
     // ═══════════════ SOURCE FILTER ═══════════════
     function getSources() {
-        const set = [...new Set(safeAllQuestions.map(q => q.source))];
+        const set = [...new Set(scopedQuestions().map(q => q.source))];
         const first = ['Lecture', 'Exam Model'];
         const parse = s => { const m = s.match(/^(.*?)(\d+)\s*$/); return m ? { p: m[1].trim().toLowerCase(), n: parseInt(m[2], 10) } : { p: s.toLowerCase(), n: -1 }; };
         const rest = set.filter(s => !first.includes(s)).sort((a, b) => { const A = parse(a), B = parse(b); return A.p === B.p ? B.n - A.n : A.p.localeCompare(B.p); });
@@ -1095,11 +1168,15 @@ html, body {
     window.admTab = function(t) { adm.tab = t; adm.editing = null; adm.sumEditing = null; renderAdmin(); };
 
     function renderAdmin() {
-        const tabs = [['questions', 'Questions'], ['lectures', 'Lectures'], ['import', 'Bulk import'], ['summaries', 'Summaries'], ['ai', 'AI help']];
+        const tabs = [['questions', 'Questions'], ['lectures', 'Lectures'], ['import', 'Bulk import'], ['summaries', 'Summaries'], ['subjects', 'Subjects'], ['ai', 'AI help']];
         byId('admin-body').innerHTML =
-            `<div class="adm-tabs">${tabs.map(([k, l]) => `<button class="adm-tab ${adm.tab === k ? 'active' : ''}" onclick="admTab('${k}')">${l}</button>`).join('')}</div><div id="adm-content"></div>`;
-        if (adm.tab === 'questions') admQuestions(); else if (adm.tab === 'lectures') admLectures(); else if (adm.tab === 'import') admImport(); else if (adm.tab === 'ai') admAI(); else admSummaries();
+            `<div class="adm-toolbar"><label class="adm-label" style="margin:0">Subject</label>
+                <select class="adm-sel" onchange="admSelectSubject(this.value)">${SUBJECTS.map(x => `<option value="${esc(x.id)}" ${x.id === currentSubjectId ? 'selected' : ''}>${esc(x.title)}</option>`).join('')}</select>
+                <span class="adm-count" style="margin:0">Questions, lectures, imports and summaries below belong to this subject.</span></div>
+             <div class="adm-tabs">${tabs.map(([k, l]) => `<button class="adm-tab ${adm.tab === k ? 'active' : ''}" onclick="admTab('${k}')">${l}</button>`).join('')}</div><div id="adm-content"></div>`;
+        if (adm.tab === 'questions') admQuestions(); else if (adm.tab === 'lectures') admLectures(); else if (adm.tab === 'import') admImport(); else if (adm.tab === 'subjects') admSubjects(); else if (adm.tab === 'ai') admAI(); else admSummaries();
     }
+    window.admSelectSubject = function(id) { selectSubject(id); renderAdmin(); };
     function adminErrorText(e) {
         if (e && (e.code === 'permission-denied' || /permission/i.test(e.message || ''))) return 'Permission denied: this account is not set up as an admin in Firebase (see the setup steps), or the security rules are not published yet.';
         return (e && e.message) || 'Something went wrong.';
@@ -1113,10 +1190,11 @@ html, body {
     // ---- Questions tab ----
     function admQuestions() {
         if (adm.editing) return admQuestionForm();
-        const f = adm.f, sources = [...new Set(allQuestionsFull.map(q => q.source))].sort();
+        const f = adm.f, sources = [...new Set(allQuestionsFull.filter(q => q.subjectId === currentSubjectId).map(q => q.source))].sort();
+        if (f.lecture && !scopedLectures().some(l => l.id === f.lecture)) f.lecture = '';
         byId('adm-content').innerHTML = `
             <div class="adm-toolbar">
-                <select class="adm-sel" onchange="admSetFilter('lecture', this.value)"><option value="">All lectures</option>${LECT.map(l => `<option value="${esc(l.id)}" ${f.lecture === l.id ? 'selected' : ''}>${esc(l.title)}</option>`).join('')}</select>
+                <select class="adm-sel" onchange="admSetFilter('lecture', this.value)"><option value="">All lectures</option>${scopedLectures().map(l => `<option value="${esc(l.id)}" ${f.lecture === l.id ? 'selected' : ''}>${esc(l.title)}</option>`).join('')}</select>
                 <select class="adm-sel" onchange="admSetFilter('source', this.value)"><option value="">All sources</option>${sources.map(s => `<option value="${esc(s)}" ${f.source === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>
                 <select class="adm-sel" onchange="admSetFilter('type', this.value)"><option value="">All types</option><option value="mcq" ${f.type === 'mcq' ? 'selected' : ''}>Multiple choice</option><option value="written" ${f.type === 'written' ? 'selected' : ''}>Written</option></select>
                 <input class="adm-in adm-grow" placeholder="Search question text…" value="${esc(f.text)}" oninput="admSetFilter('text', this.value)">
@@ -1129,7 +1207,7 @@ html, body {
     function admRenderResults() {
         if (!byId('adm-results')) return;     // the Questions tab isn't on screen
         const f = adm.f, t = f.text.trim().toLowerCase();
-        const rows = allQuestionsFull.filter(q => (!f.lecture || q.lectureId === f.lecture) && (!f.source || q.source === f.source) && (!f.type || (q.type || 'mcq') === f.type) &&
+        const rows = allQuestionsFull.filter(q => q.subjectId === currentSubjectId && (!f.lecture || q.lectureId === f.lecture) && (!f.source || q.source === f.source) && (!f.type || (q.type || 'mcq') === f.type) &&
             (!t || (q.q + ' ' + q.choices.join(' ') + ' ' + (q.modelAnswer || '')).toLowerCase().includes(t)));
         const shown = rows.slice(0, 60);
         byId('adm-results').innerHTML = `<div class="adm-count">${rows.length} question${rows.length === 1 ? '' : 's'}${rows.length > shown.length ? ` · showing the first ${shown.length}, narrow the filters to see more` : ''}</div>` +
@@ -1168,7 +1246,8 @@ html, body {
                 <label class="adm-check" style="margin:0 0 0 14px"><input type="radio" name="f-type" value="written" ${isW ? 'checked' : ''} ${q ? 'disabled' : ''} onchange="admTypeToggle()"> Written (question + model answer)</label>
             </div>
             <label class="adm-label">Lecture</label>
-            <select id="f-lecture" class="adm-sel" style="width:100%"><option value="">— choose —</option>${LECT.map(l => `<option value="${esc(l.id)}" ${d.lectureId === l.id ? 'selected' : ''}>${esc(l.title)}</option>`).join('')}</select>
+            <select id="f-lecture" class="adm-sel" style="width:100%"><option value="">— choose —</option>${scopedLectures().map(l => `<option value="${esc(l.id)}" ${d.lectureId === l.id ? 'selected' : ''}>${esc(l.title)}</option>`).join('')}</select>
+            ${scopedLectures().length ? '' : `<div class="adm-help" style="margin-top:8px">${esc(subjectTitle())} has no lectures yet. Add one first in the Lectures tab, then come back to add questions.</div>`}
             <label class="adm-label">Source (e.g. Lecture, Exam Model, Formative 40, MID 39)</label>
             <input id="f-source" class="adm-in" list="src-list" value="${esc(d.source)}"><datalist id="src-list">${sources.map(s => `<option value="${esc(s)}">`).join('')}</datalist>
             <label class="adm-label">Question</label>
@@ -1217,7 +1296,7 @@ html, body {
         }
         if (problems.length) return err(problems.join('\n'));
         const id = existing ? existing.id : newId(lectureId, 0);
-        const doc = { lectureId, lecture: lectureById(lectureId).title, source, type, q: qText, modelAnswer, choices, ans,
+        const doc = { subjectId: currentSubjectId, lectureId, lecture: lectureById(lectureId).title, source, type, q: qText, modelAnswer, choices, ans,
             reason: byId('f-reason').value.trim(), ref: byId('f-ref').value.trim(), diff: byId('f-diff').value, hidden: byId('f-hidden').checked,
             order: existing ? existing.order : nextOrder(lectureId) };
         byId('f-save').disabled = true; err('');
@@ -1229,7 +1308,7 @@ html, body {
 
     // ---- Deleting (permanent for everyone; students' old answers to deleted questions are simply ignored) ----
     // A deleted question/lecture is saved as a small "tombstone" so devices that already cached it learn it is gone.
-    const tombstoneQ = q => ({ deleted: true, lectureId: q.lectureId, order: q.order, source: '', q: '', choices: [], ans: '', reason: '', ref: '', diff: '', hidden: true });
+    const tombstoneQ = q => ({ deleted: true, subjectId: q.subjectId || LEGACY_SUBJECT, lectureId: q.lectureId, order: q.order, source: '', q: '', choices: [], ans: '', reason: '', ref: '', diff: '', hidden: true });
     window.admDelete = async function(id) {
         const q = bankMap.get(id); if (!q) return;
         if (!confirm('Delete this question permanently?\n\n' + q.q.slice(0, 140) + '\n\nIt disappears for every student and cannot be undone. (To keep it but stop showing it, use Hide instead.)')) return;
@@ -1243,25 +1322,25 @@ html, body {
         bankMap.forEach(q => { total[q.lectureId] = (total[q.lectureId] || 0) + 1; if (q.hidden) hid[q.lectureId] = (hid[q.lectureId] || 0) + 1; });
         byId('adm-content').innerHTML = `
             <div class="adm-toolbar"><input id="lec-new" class="adm-in adm-grow" placeholder="New lecture title" onkeydown="if (event.key === 'Enter') admLecAdd()"><button class="btn-primary" style="width:auto" onclick="admLecAdd()">+ Add lecture</button></div>
-            <div class="adm-count">${LECT.length} lecture${LECT.length === 1 ? '' : 's'} · a new lecture appears for students once it has a visible question</div>
-            ${LECT.map(l => `<div class="adm-row"><div class="adm-row-main"><div class="wq-stem">${esc(l.title)}</div>
+            <div class="adm-count">${scopedLectures().length} lecture${scopedLectures().length === 1 ? '' : 's'} in ${esc(subjectTitle())} · a new lecture appears for students once it has a visible question</div>
+            ${scopedLectures().map(l => `<div class="adm-row"><div class="adm-row-main"><div class="wq-stem">${esc(l.title)}</div>
                 <div class="wq-meta"><span class="wq-lec">${total[l.id] || 0} question${(total[l.id] || 0) === 1 ? '' : 's'}${hid[l.id] ? ` · ${hid[l.id]} hidden` : ''}</span></div></div>
                 <div class="adm-row-actions"><button class="btn-icon" onclick="admLecRename('${l.id}')">Rename</button><button class="btn-icon" style="color:var(--red)" onclick="admLecDelete('${l.id}')">Delete</button></div></div>`).join('') || '<div class="wq-empty">No lectures yet. Add the first one above.</div>'}`;
     }
     window.admLecAdd = async function() {
         const title = byId('lec-new').value.trim();
         if (!title) return toast('Enter a lecture title');
-        if (LECT.some(l => l.title.toLowerCase() === title.toLowerCase())) return toast('A lecture with that title already exists');
+        if (scopedLectures().some(l => l.title.toLowerCase() === title.toLowerCase())) return toast('A lecture with that title already exists in ' + subjectTitle());
         const id = (title.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 28) || 'lecture') + '_' + Math.random().toString(36).slice(2, 6);
-        const order = LECT.reduce((m, l) => Math.max(m, l.order), 0) + 1;
-        try { await window._fb.saveLecture(id, { title, order, deleted: false }); } catch (e) { toast(adminErrorText(e)); return; }
-        lecMap.set(id, { id, title, order }); rebuildLectures(); renderAdmin(); toast('Lecture added');
+        const order = scopedLectures().reduce((m, l) => Math.max(m, l.order), -1) + 1;
+        try { await window._fb.saveLecture(id, { title, order, deleted: false, subjectId: currentSubjectId }); } catch (e) { toast(adminErrorText(e)); return; }
+        lecMap.set(id, { id, title, order, subjectId: currentSubjectId }); rebuildLectures(); renderAdmin(); toast('Lecture added');
     };
     window.admLecRename = async function(id) {
         const l = lectureById(id); if (!l) return;
         const t = (prompt('Lecture title:', l.title) || '').trim(); if (!t || t === l.title) return;
-        if (LECT.some(x => x.id !== id && x.title.toLowerCase() === t.toLowerCase())) return toast('A lecture with that title already exists');
-        try { await window._fb.saveLecture(id, { title: t, order: l.order, deleted: false }); } catch (e) { toast(adminErrorText(e)); return; }
+        if (scopedLectures().some(x => x.id !== id && x.title.toLowerCase() === t.toLowerCase())) return toast('A lecture with that title already exists in ' + subjectTitle());
+        try { await window._fb.saveLecture(id, { title: t, order: l.order, deleted: false, subjectId: l.subjectId || currentSubjectId }); } catch (e) { toast(adminErrorText(e)); return; }
         lecMap.get(id).title = t; rebuildLectures(); rebuildBank(); refreshAfterBankChange(); renderAdmin(); toast('Lecture renamed');
     };
     window.admLecDelete = async function(id) {
@@ -1269,16 +1348,48 @@ html, body {
         const qs = [...bankMap.values()].filter(q => q.lectureId === id);
         if (!confirm(`Delete the lecture "${l.title}" and its ${qs.length} question${qs.length === 1 ? '' : 's'}?\n\nThey disappear for every student and this cannot be undone. Summaries attached to this lecture move to "General".`)) return;
         const ops = qs.map(q => ({ col: 'questions', id: q.id, data: tombstoneQ(q) }));
-        ops.push({ col: 'lectures', id, data: { deleted: true, title: l.title, order: l.order } });
+        ops.push({ col: 'lectures', id, data: { deleted: true, title: l.title, order: l.order, subjectId: l.subjectId || LEGACY_SUBJECT } });
         try { await window._fb.batchWrite(ops); } catch (e) { toast(adminErrorText(e)); return; }
         qs.forEach(q => bankMap.delete(q.id)); lecMap.delete(id); rebuildLectures(); rebuildBank(); refreshAfterBankChange(); renderAdmin(); toast('Lecture deleted');
+    };
+
+    // ---- Subjects tab: subjects are configurable data (Firestore `subjects` collection) ----
+    function admSubjects() {
+        const qCount = {}, lCount = {};
+        safeAllQuestions.forEach(q => qCount[q.subjectId] = (qCount[q.subjectId] || 0) + 1);
+        LECT.forEach(l => lCount[l.subjectId] = (lCount[l.subjectId] || 0) + 1);
+        byId('adm-content').innerHTML = `
+            <div class="adm-help">Subjects are data, not fixed pages: add a new one or rename an existing one here and it appears in the picker for every student. Lectures, questions and summaries always belong to the subject selected above.</div>
+            <div class="adm-toolbar" style="margin-top:12px"><input id="subj-new" class="adm-in adm-grow" placeholder="New subject title" onkeydown="if (event.key === 'Enter') admSubjectAdd()"><button class="btn-primary" style="width:auto" onclick="admSubjectAdd()">+ Add subject</button></div>
+            <div class="adm-count">${SUBJECTS.length} subject${SUBJECTS.length === 1 ? '' : 's'}</div>
+            ${SUBJECTS.map(x => `<div class="adm-row"><div class="adm-row-main"><div class="wq-stem">${esc(x.title)}${x.id === currentSubjectId ? ' <span class="adm-hidden-badge">selected</span>' : ''}</div>
+                <div class="wq-meta"><span class="wq-lec">${lCount[x.id] || 0} lecture${(lCount[x.id] || 0) === 1 ? '' : 's'} · ${qCount[x.id] || 0} question${(qCount[x.id] || 0) === 1 ? '' : 's'}</span></div></div>
+                <div class="adm-row-actions"><button class="btn-icon" onclick="admSubjectRename('${x.id}')">Rename</button></div></div>`).join('')}`;
+    }
+    async function cloudSaveSubject(id, data) { if (!window._fb || !window._fb.saveSubject) throw new Error('Cloud connection is not available.'); await window._fb.saveSubject(id, data); }
+    window.admSubjectAdd = async function() {
+        const title = byId('subj-new').value.trim();
+        if (!title) return toast('Enter a subject title');
+        if (SUBJECTS.some(x => x.title.toLowerCase() === title.toLowerCase())) return toast('A subject with that title already exists');
+        let id = title.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 28) || 'subject';
+        if (subjectMap.has(id)) id = id + '_' + Math.random().toString(36).slice(2, 6);
+        const order = SUBJECTS.reduce((m, x) => Math.max(m, x.order), -1) + 1;
+        try { await cloudSaveSubject(id, { title, order, deleted: false }); } catch (e) { toast(adminErrorText(e)); return; }
+        subjectMap.set(id, { id, title, order }); rebuildSubjects(); buildSubjectPicker(); renderAdmin(); toast('Subject added');
+    };
+    window.admSubjectRename = async function(id) {
+        const x = subjectById(id); if (!x) return;
+        const t = (prompt('Subject title:', x.title) || '').trim(); if (!t || t === x.title) return;
+        if (SUBJECTS.some(y => y.id !== id && y.title.toLowerCase() === t.toLowerCase())) return toast('A subject with that title already exists');
+        try { await cloudSaveSubject(id, { title: t, order: x.order, deleted: false }); } catch (e) { toast(adminErrorText(e)); return; }
+        subjectMap.get(id).title = t; rebuildSubjects(); buildSubjectPicker(); updateTitle(); renderAdmin(); toast('Subject renamed');
     };
 
     // ---- Bulk import tab ----
     function admImport() {
         adm.pending = []; const mode = adm.impMode || 'text';
         const lecSel = `<label class="adm-label">Lecture (used for questions without a "Lecture:" line above them)</label>
-            <select id="imp-lecture" class="adm-sel" style="width:100%"><option value="">— choose —</option>${LECT.map(l => `<option value="${esc(l.id)}" ${adm.impLecture === l.id ? 'selected' : ''}>${esc(l.title)}</option>`).join('')}</select>`;
+            <select id="imp-lecture" class="adm-sel" style="width:100%"><option value="">— choose —</option>${scopedLectures().map(l => `<option value="${esc(l.id)}" ${adm.impLecture === l.id ? 'selected' : ''}>${esc(l.title)}</option>`).join('')}</select>`;
         const help = mode === 'text'
             ? `<div class="adm-help">Paste questions as plain text, one after another:<br><code>1. Which vitamin deficiency causes scurvy?</code><br><code>A. Vitamin A &nbsp; B. Vitamin C &nbsp; C. Vitamin D &nbsp; D. Vitamin K</code> (options can be on separate lines or one line)<br><code>Answer: B</code> &nbsp;and optionally&nbsp; <code>Explanation: …</code><br>Instead of "Answer:" lines you can put an <strong>answer key</strong> at the end (<code>1. B</code> per line, or a table: number | letter | reason). To change lecture in the middle, add a line such as <code>Lecture: Rickets</code>.<br><strong>Written questions:</strong> write the question, then <code>Model answer: …</code> (it can span several lines; no A./B. options needed).</div>`
             : `<div class="adm-help">Paste a JSON array (or choose a .json file). Each question needs <code>lecture</code> (exact lecture title or id), <code>q</code>, <code>opts</code> (2–6 choices) and <code>correct</code> (0-based index or a letter). Optional: <code>source</code>, <code>reason</code>, <code>ref</code>, <code>diff</code> (E/M/H). For a <strong>written</strong> question use <code>"type": "written"</code> and <code>modelAnswer</code> instead of <code>opts</code>/<code>correct</code>.</div>`;
@@ -1298,7 +1409,7 @@ html, body {
         const f = inp.files && inp.files[0]; if (!f) return;
         const r = new FileReader(); r.onload = () => { byId('imp-text').value = String(r.result || ''); admImportCheck(); }; r.readAsText(f);
     };
-    const lecByName = v => { const t = String(v || '').trim().toLowerCase(); return t ? LECT.find(l => l.id.toLowerCase() === t || l.title.toLowerCase() === t) : null; };
+    const lecByName = v => { const t = String(v || '').trim().toLowerCase(); return t ? scopedLectures().find(l => l.id.toLowerCase() === t || l.title.toLowerCase() === t) : null; };
 
     // Plain-text MCQ parser: "1. stem" + options "A. … B. …" + "Answer: X" / answer key / "Explanation: …"
     function parseQuickText(raw, defaultLectureId) {
@@ -1384,13 +1495,14 @@ html, body {
         return validateBulk(flat, defaultSource);
     }
     function validateBulk(flat, defaultSource) {
-        const resolveLecture = v => { const s = String(v || '').trim().toLowerCase(); return s ? LECT.find(l => l.id.toLowerCase() === s || l.title.toLowerCase() === s) : null; };
-        const existing = new Set(allQuestionsFull.map(q => normStem(q.q))), seen = new Set();
+        const resolveLecture = v => { const s = String(v || '').trim().toLowerCase(); return s ? scopedLectures().find(l => l.id.toLowerCase() === s || l.title.toLowerCase() === s) : null; };
+        const existing = new Set(allQuestionsFull.filter(q => q.subjectId === currentSubjectId).map(q => normStem(q.q))), seen = new Set();   // duplicates are per-subject
         const valid = [], errors = []; let dups = 0;
         flat.forEach((x, i) => {
             const tag = `#${i + 1}`;
             if (!x || typeof x !== 'object') { errors.push(`${tag}: not an object`); return; }
-            const lec = resolveLecture(x.lecture); if (!lec) { errors.push(`${tag}: ${x.lecture ? `unknown lecture "${x.lecture}"` : 'no lecture chosen'}`); return; }
+            if (x.subject && String(x.subject).trim().toLowerCase() !== subjectTitle().toLowerCase() && String(x.subject).trim().toLowerCase() !== currentSubjectId) { errors.push(`${tag}: belongs to subject "${x.subject}" — switch the subject above to ${x.subject} before importing it`); return; }
+            const lec = resolveLecture(x.lecture); if (!lec) { errors.push(`${tag}: ${x.lecture ? `unknown lecture "${x.lecture}" in ${subjectTitle()}` : 'no lecture chosen'}`); return; }
             const qText = String(x.q || '').trim();
             if (!qText) { errors.push(`${tag}: missing question text`); return; }
             const source = String(x.source || x.label || defaultSource || '').trim(); if (!source) { errors.push(`${tag}: no source (set one in the question or the default source box)`); return; }
@@ -1402,7 +1514,7 @@ html, body {
                 const model = String(modelRaw || '').trim();
                 if (!model) { errors.push(`${tag}: written question has no model answer`); return; }
                 seen.add(key);
-                valid.push({ lectureId: lec.id, lecture: lec.title, source, type: 'written', q: qText, modelAnswer: model, choices: [], ans: 'G', reason: String(x.reason || x.notes || '').trim(), ref: String(x.ref || '').trim(), diff, hidden: false });
+                valid.push({ subjectId: currentSubjectId, lectureId: lec.id, lecture: lec.title, source, type: 'written', q: qText, modelAnswer: model, choices: [], ans: 'G', reason: String(x.reason || x.notes || '').trim(), ref: String(x.ref || '').trim(), diff, hidden: false });
                 return;
             }
             const choices = (x.opts || x.choices);
@@ -1413,7 +1525,7 @@ html, body {
             if (typeof raw === 'number') ai = raw; else if (/^[A-Fa-f]$/.test(String(raw).trim())) ai = 'ABCDEF'.indexOf(String(raw).trim().toUpperCase()); else if (/^\d$/.test(String(raw).trim())) ai = parseInt(raw, 10);
             if (!(ai >= 0 && ai < ch.length)) { errors.push(`${tag}: "correct" is missing or out of range`); return; }
             seen.add(key);
-            valid.push({ lectureId: lec.id, lecture: lec.title, source, type: 'mcq', q: qText, modelAnswer: '', choices: ch, ans: 'ABCDEF'[ai], reason: String(x.reason || '').trim(), ref: String(x.ref || '').trim(), diff, hidden: false });
+            valid.push({ subjectId: currentSubjectId, lectureId: lec.id, lecture: lec.title, source, type: 'mcq', q: qText, modelAnswer: '', choices: ch, ans: 'ABCDEF'[ai], reason: String(x.reason || '').trim(), ref: String(x.ref || '').trim(), diff, hidden: false });
         });
         return { valid, errors, dups, total: flat.length };
     }
@@ -1466,7 +1578,7 @@ html, body {
     window.showSummaries = async function() {
         byId('summaries-overlay').classList.add('visible');
         byId('summaries-body').innerHTML = '<div class="wq-empty">Loading…</div>';
-        try { if (!window._fb) throw new Error('offline'); summariesCache = (await window._fb.listSummaries()).filter(s => !s.hidden && isDriveUrl(s.url)); }
+        try { if (!window._fb) throw new Error('offline'); summariesCache = (await window._fb.listSummaries()).filter(s => s.subjectId === currentSubjectId && !s.hidden && isDriveUrl(s.url)); }
         catch (e) { byId('summaries-body').innerHTML = '<div class="wq-empty">Could not load summaries right now. Check your connection and try again.</div>'; return; }
         byId('sum-search').value = ''; renderSummaries();
     };
@@ -1496,7 +1608,7 @@ html, body {
     async function admSummaries() {
         if (adm.sumEditing) return admSummaryForm();
         byId('adm-content').innerHTML = '<div class="wq-empty">Loading…</div>';
-        try { if (!window._fb) throw new Error('Cloud connection is not available.'); adm.sums = await window._fb.listSummaries(); }
+        try { if (!window._fb) throw new Error('Cloud connection is not available.'); adm.sums = (await window._fb.listSummaries()).filter(x => x.subjectId === currentSubjectId); }
         catch (e) { byId('adm-content').innerHTML = `<div class="adm-err">${esc(adminErrorText(e))}</div>`; return; }
         const rows = adm.sums.slice().sort((a, b) => summaryLecture(a).localeCompare(summaryLecture(b)) || a.title.localeCompare(b.title));
         byId('adm-content').innerHTML = `
@@ -1514,7 +1626,7 @@ html, body {
         byId('adm-content').innerHTML = `
             <div class="adm-toolbar"><button class="btn-icon" onclick="admSumCancel()">← Back to list</button><strong style="font-size:14px">${s ? 'Edit summary' : 'New summary'}</strong></div>
             <label class="adm-label">Lecture</label>
-            <select id="s-lecture" class="adm-sel" style="width:100%"><option value="">General (not tied to a lecture)</option>${LECT.map(l => `<option value="${esc(l.id)}" ${d.lectureId === l.id ? 'selected' : ''}>${esc(l.title)}</option>`).join('')}</select>
+            <select id="s-lecture" class="adm-sel" style="width:100%"><option value="">General (not tied to a lecture)</option>${scopedLectures().map(l => `<option value="${esc(l.id)}" ${d.lectureId === l.id ? 'selected' : ''}>${esc(l.title)}</option>`).join('')}</select>
             <label class="adm-label">Title</label><input id="s-title" class="adm-in" value="${esc(d.title)}">
             <label class="adm-label">Google Drive link</label><input id="s-url" class="adm-in" placeholder="https://drive.google.com/file/d/…/view" value="${esc(d.url)}">
             <div class="adm-help" style="margin-top:6px">In Drive: right-click the file → Share → General access → <strong>Anyone with the link</strong> (Viewer), then paste the link here. Students can't open it otherwise.</div>
@@ -1530,7 +1642,7 @@ html, body {
         if (!isDriveUrl(url)) return err('The link must be a Google Drive or Google Docs link (starting with https://drive.google.com/ or https://docs.google.com/).');
         const existing = adm.sumEditing.id ? adm.sums.find(x => x.id === adm.sumEditing.id) : null;
         const id = existing ? existing.id : 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
-        const data = { lectureId: byId('s-lecture').value, title, url, note: byId('s-note').value.trim(), hidden: byId('s-hidden').checked, createdMs: existing ? (existing.createdMs || Date.now()) : Date.now() };
+        const data = { subjectId: currentSubjectId, lectureId: byId('s-lecture').value, title, url, note: byId('s-note').value.trim(), hidden: byId('s-hidden').checked, createdMs: existing ? (existing.createdMs || Date.now()) : Date.now() };
         byId('s-save').disabled = true;
         try { await window._fb.saveSummary(id, data); } catch (e) { byId('s-save').disabled = false; return err(adminErrorText(e)); }
         toast(existing ? 'Summary updated' : 'Summary added'); adm.sumEditing = null; renderAdmin();
@@ -1550,7 +1662,7 @@ html, body {
     // Answers are saved as one string aligned with the ids ("AB-D…", "-" = unanswered): safe for cloud merging.
     const packAnswers = (ids, ans) => ids.map(id => ans[id] || '-').join('');
     const unpackAnswers = (ids, str) => { const o = {}; ids.forEach((id, i) => { const ch = (str || '')[i]; if (ch && ch !== '-') o[id] = ch; }); return o; };
-    function updateExamButton() { const b = byId('btn-exam'); if (b) b.textContent = '📝 Exam' + (examSaved ? ' ⏸' : ''); }
+    function updateExamButton() { const b = byId('btn-exam'); if (b) b.textContent = '📝 Exam' + (examSaved && examSaved.subjectId === currentSubjectId ? ' ⏸' : ''); }
     function enterExamUI(title, meta) {
         document.querySelector('.filters-bar').style.display = 'none';
         byId('nav-score').style.display = 'none'; byId('exam-controls').style.display = 'flex';
@@ -1559,23 +1671,24 @@ html, body {
         if (window.innerWidth < 768) closeSidebar();
     }
     function examSavedHtml() {
-        if (!examSaved) return '';
+        if (!examSaved || examSaved.subjectId !== currentSubjectId) return '';
         const a = examSaved.ids.filter(id => examSaved.answers[id]).length;
         return `<div class="exam-resume"><div><strong>Exam in progress</strong><div class="sum-note">${examSaved.ids.length} questions · ${a} answered</div></div>
             <div class="adm-row-actions"><button class="btn-primary" style="width:auto;padding:7px 16px" onclick="resumeExam()">Resume</button><button class="btn-icon" style="color:var(--red)" onclick="discardExam()">Discard</button></div></div>`;
     }
     function examHistoryHtml() {
-        if (!examHistory.length) return '';
-        return `<div class="section-title" style="margin-top:20px">Past exams</div>` + examHistory.slice(0, 10).map((h, i) => {
+        const mine = examHistory.map((h, i) => ({ h, i })).filter(x => x.h.subjectId === currentSubjectId);
+        if (!mine.length) return '';
+        return `<div class="section-title" style="margin-top:20px">Past exams</div>` + mine.slice(0, 10).map(({ h, i }) => {
             const pct = h.n ? Math.round(h.c / h.n * 100) : 0, lec = (h.l || []);
             const what = lec.length > 2 ? `${lec.length} lectures` : lec.join(', ') || 'Exam';
             return `<div class="sum-item"><div class="sum-main"><div class="sum-title">${pct}% <span style="color:var(--text3);font-size:12px">(${h.c}/${h.n})</span></div>
                 <div class="sum-note">${esc(new Date(h.t).toLocaleDateString())} · ${esc(what)}${h.s ? ' · ' + esc(h.s) : ''}</div></div>
                 <button class="btn-icon" onclick="reviewHistory(${i})">Review</button></div>`;
-        }).join('') + (examHistory.length > 10 ? `<div class="adm-count">Showing the latest 10 of ${examHistory.length}</div>` : '');
+        }).join('') + (mine.length > 10 ? `<div class="adm-count">Showing the latest 10 of ${mine.length}</div>` : '');
     }
     let examSel = new Set();
-    const examQ = id => safeAllQuestions.find(q => q.id === id);
+    const examQ = id => scopedQuestions().find(q => q.id === id);
 
     window.showExamSetup = function() {
         examSel = new Set(filterLecture ? [filterLecture] : []);
@@ -1595,10 +1708,10 @@ html, body {
         examRecalc(); byId('exam-overlay').classList.add('visible');
     };
     window.closeExamSetup = function() { byId('exam-overlay').classList.remove('visible'); };
-    function examPool() { const src = byId('ex-source').value; return safeAllQuestions.filter(c => c.type !== 'written' && examSel.has(c.lecture) && (!src || c.source === src)); }
+    function examPool() { const src = byId('ex-source').value; return scopedQuestions().filter(c => c.type !== 'written' && examSel.has(c.lecture) && (!src || c.source === src)); }
     window.examRecalc = function() {
         const src = byId('ex-source').value, counts = {};
-        safeAllQuestions.forEach(c => { if (c.type !== 'written' && (!src || c.source === src)) counts[c.lecture] = (counts[c.lecture] || 0) + 1; });
+        scopedQuestions().forEach(c => { if (c.type !== 'written' && (!src || c.source === src)) counts[c.lecture] = (counts[c.lecture] || 0) + 1; });
         examSel.forEach(l => { if (!counts[l]) examSel.delete(l); });
         byId('ex-lectures').innerHTML = Object.keys(counts).sort().map(l =>
             `<label class="ex-row"><input type="checkbox" data-lec="${esc(l)}" ${examSel.has(l) ? 'checked' : ''} onchange="examToggle(this)"><span class="ex-name">${esc(l)}</span><span class="sb-item-cnt">${counts[l]}</span></label>`).join('') || '<div class="wq-empty">No questions for this source.</div>';
@@ -1607,7 +1720,7 @@ html, body {
         byId('exam-start').disabled = !pool;
     };
     window.examToggle = function(el) { if (el.checked) examSel.add(el.dataset.lec); else examSel.delete(el.dataset.lec); examRecalc(); };
-    window.examSelectAll = function(on) { const src = byId('ex-source').value; examSel = new Set(on ? safeAllQuestions.filter(c => c.type !== 'written' && (!src || c.source === src)).map(c => c.lecture) : []); examRecalc(); };
+    window.examSelectAll = function(on) { const src = byId('ex-source').value; examSel = new Set(on ? scopedQuestions().filter(c => c.type !== 'written' && (!src || c.source === src)).map(c => c.lecture) : []); examRecalc(); };
     window.examSetN = function(n) { byId('ex-n').value = n === 'max' ? Math.max(1, examPool().length) : n; examRecalc(); };
 
     function sampleExam(pool, n, balanced) {
@@ -1622,7 +1735,7 @@ html, body {
         if (examSaved && !confirm('You have an exam in progress. Start a new one and discard it?')) return;
         let n = parseInt(byId('ex-n').value, 10); if (!(n >= 1)) n = Math.min(50, pool.length); n = Math.min(n, pool.length);
         const picked = shuffleArray(sampleExam(pool, n, byId('ex-balance').checked));
-        exam = { ids: picked.map(q => q.id), answers: {}, finished: false, t: Date.now(), s: byId('ex-source').value, l: [...examSel] };
+        exam = { ids: picked.map(q => q.id), answers: {}, finished: false, t: Date.now(), s: byId('ex-source').value, l: [...examSel], subjectId: currentSubjectId };
         examSaved = exam; deck = picked; idx = 0;
         enterExamUI(`Exam · ${picked.length} question${picked.length === 1 ? '' : 's'}`, `${examSel.size} lecture${examSel.size === 1 ? '' : 's'}`);
         scheduleSave();
@@ -1646,7 +1759,7 @@ html, body {
         if (exam) exitExam(true);
         const qs = h.ids.map(examQ).filter(Boolean);
         if (!qs.length) { toast('Those questions are no longer available.'); return; }
-        exam = { ids: h.ids, answers: unpackAnswers(h.ids, h.a), finished: true, t: h.t, s: h.s, l: h.l };
+        exam = { ids: h.ids, answers: unpackAnswers(h.ids, h.a), finished: true, t: h.t, s: h.s, l: h.l, subjectId: h.subjectId };
         deck = qs; idx = 0;
         enterExamUI(`Exam review · ${new Date(h.t).toLocaleDateString()}`, `${qs.length} questions`);
         showExamResult();
@@ -1676,7 +1789,7 @@ html, body {
             if (a !== q.ans && !wrongBank.includes(q.id)) wrongBank.push(q.id);
         });
         const r = examResult();
-        examHistory.unshift({ t: Date.now(), ids: exam.ids, a: packAnswers(exam.ids, exam.answers), c: r.correct, n: r.qs.length, u: r.unanswered, s: exam.s || '', l: exam.l || [] });
+        examHistory.unshift({ t: Date.now(), ids: exam.ids, a: packAnswers(exam.ids, exam.answers), c: r.correct, n: r.qs.length, u: r.unanswered, s: exam.s || '', l: exam.l || [], subjectId: exam.subjectId || currentSubjectId });
         examHistory = examHistory.slice(0, 30); examSaved = null; updateExamButton();
         recalculateSessionScore(); scheduleSave(); renderCard(); updateExamBar(); showExamResult();
     };
@@ -1733,11 +1846,11 @@ html, body {
 
     window.showPdfSetup = function() {
         pdfSel = new Set(filterLecture ? [filterLecture] : []);
-        const hasWritten = safeAllQuestions.some(q => q.type === 'written');
+        const hasWritten = scopedQuestions().some(q => q.type === 'written');
         byId('pdf-body').innerHTML = `
             <div class="adm-help">Make a PDF of the questions from the lectures you choose. It is created on your device.</div>
             <label class="adm-label">Title</label>
-            <input id="pdf-title" class="adm-in" value="Pediatrics Question Bank" maxlength="90">
+            <input id="pdf-title" class="adm-in" value="${esc(subjectTitle())} Question Bank" maxlength="90">
             <div class="adm-toolbar" style="margin-top:14px"><label class="adm-label" style="margin:0;flex:1">Lectures</label><button class="btn-icon" onclick="pdfSelectAll(true)">Select all</button><button class="btn-icon" onclick="pdfSelectAll(false)">Clear</button></div>
             <div id="pdf-lectures"></div>
             <div class="adm-two" style="grid-template-columns:1fr ${hasWritten ? '1fr' : ''}">
@@ -1759,7 +1872,7 @@ html, body {
     const pdfMatch = (q, f) => (!f.source || q.source === f.source) && (!f.type || (q.type || 'mcq') === f.type);
     window.pdfRecalc = function() {
         const f = pdfFilters(), counts = {};
-        safeAllQuestions.forEach(q => { if (pdfMatch(q, f)) counts[q.lecture] = (counts[q.lecture] || 0) + 1; });
+        scopedQuestions().forEach(q => { if (pdfMatch(q, f)) counts[q.lecture] = (counts[q.lecture] || 0) + 1; });
         pdfSel.forEach(l => { if (!counts[l]) pdfSel.delete(l); });
         byId('pdf-lectures').innerHTML = Object.keys(counts).sort().map(l =>
             `<label class="ex-row"><input type="checkbox" data-lec="${esc(l)}" ${pdfSel.has(l) ? 'checked' : ''} onchange="pdfToggle(this)"><span class="ex-name">${esc(l)}</span><span class="sb-item-cnt">${counts[l]}</span></label>`).join('') || '<div class="wq-empty">No questions match these filters.</div>';
@@ -1770,7 +1883,7 @@ html, body {
         byId('pdf-expl').disabled = mode === 'none'; byId('pdf-expl').parentElement.style.opacity = mode === 'none' ? '.5' : '';
     };
     window.pdfToggle = function(el) { if (el.checked) pdfSel.add(el.dataset.lec); else pdfSel.delete(el.dataset.lec); pdfRecalc(); };
-    window.pdfSelectAll = function(on) { const f = pdfFilters(); pdfSel = new Set(on ? safeAllQuestions.filter(q => pdfMatch(q, f)).map(q => q.lecture) : []); pdfRecalc(); };
+    window.pdfSelectAll = function(on) { const f = pdfFilters(); pdfSel = new Set(on ? scopedQuestions().filter(q => pdfMatch(q, f)).map(q => q.lecture) : []); pdfRecalc(); };
     function pdfOptions() {
         const f = pdfFilters();
         return { title: pdfClean(byId('pdf-title').value) || 'Question Bank', lectures: [...pdfSel].sort(), source: f.source, type: f.type,
@@ -1782,7 +1895,7 @@ html, body {
     function buildPdfDefinition(o) {
         const GREEN = '#0a7a3f', GREY = '#6b7280';
         const groups = o.lectures.map(l => {
-            let items = safeAllQuestions.filter(q => q.lecture === l && pdfMatch(q, o));
+            let items = scopedQuestions().filter(q => q.lecture === l && pdfMatch(q, o));
             if (o.shuffle) items = shuffleArray(items);
             return { lecture: l, items };
         }).filter(g => g.items.length);
@@ -1834,7 +1947,7 @@ html, body {
             }
         }
         return {
-            info: { title: o.title, creator: 'Pediatrics Question Bank' }, pageSize: 'A4', pageMargins: [44, 50, 44, 54],
+            info: { title: o.title, creator: 'Q-Bank' }, pageSize: 'A4', pageMargins: [44, 50, 44, 54],
             defaultStyle: { font: 'Roboto', fontSize: 10.5, lineHeight: 1.2 },
             styles: { title: { fontSize: 19, bold: true, margin: [0, 0, 0, 2] }, sub: { fontSize: 9.5, color: GREY, margin: [0, 0, 0, 2] }, lecture: { fontSize: 13, bold: true, color: '#0f766e', margin: [0, 0, 0, 3] } },
             footer: (page, pages) => ({ text: `${o.title}   ·   Page ${page} of ${pages}`, alignment: 'center', fontSize: 8, color: '#9ca3af', margin: [0, 18, 0, 0] }),
@@ -1911,7 +2024,7 @@ html, body {
         byId('ai-out').innerHTML = aiOutHTML(c);
     }
     function aiPayload(c, mode) {
-        const p = { mode, type: c.type === 'written' ? 'written' : 'mcq', lecture: c.lecture, q: c.q, reason: c.reason || '' };
+        const p = { mode, type: c.type === 'written' ? 'written' : 'mcq', subject: subjectTitle(c.subjectId), lecture: c.lecture, q: c.q, reason: c.reason || '' };
         if (c.type === 'written') p.modelAnswer = c.modelAnswer || '';
         else { p.choices = c.choices; p.correct = c.ans; const a = mcqAnswers[c.id]; if (a && /^[A-F]$/.test(a) && a !== c.ans) p.chosen = a; }
         return p;
@@ -1934,7 +2047,7 @@ html, body {
         return j;
     }
     window.askAI = async function(id, mode) {
-        const c = safeAllQuestions.find(q => q.id === id);
+        const c = scopedQuestions().find(q => q.id === id);
         if (!c || !aiAvailable() || !aiShowable(c) || !['explain', 'points'].includes(mode)) return;
         const key = id + '|' + mode; aiView[id] = mode;
         if (aiCache[key] || aiBusy.has(key)) { updateAiBox(c); return; }
@@ -1957,7 +2070,7 @@ html, body {
             <div class="adm-help"><strong>AI help</strong> adds two buttons under each answered question: <em>Explain the answer</em> and <em>Key teaching points</em>. It runs through your own Cloudflare Worker, so your API keys never reach the browser. Setup steps are in <code>SETUP_AI.md</code>.</div>
             <div class="adm-count" style="margin-top:12px" id="ai-status-line">Status: ${aiStatusLine()}</div>
             <label class="adm-label">Worker URL</label>
-            <input id="ai-endpoint" class="adm-in" placeholder="https://pediatrics-ai.yourname.workers.dev" value="${esc(c.endpoint)}">
+            <input id="ai-endpoint" class="adm-in" placeholder="https://qbank-ai.yourname.workers.dev" value="${esc(c.endpoint)}">
             <label class="adm-label">Main provider (the other one is the automatic backup)</label>
             <select id="ai-provider" class="adm-sel" style="width:100%"><option value="gemini" ${c.provider !== 'groq' ? 'selected' : ''}>Gemini</option><option value="groq" ${c.provider === 'groq' ? 'selected' : ''}>Groq</option></select>
             <div class="adm-two" style="grid-template-columns:1fr 1fr">
@@ -1983,7 +2096,7 @@ html, body {
         toast(all ? 'AI help is now ON for all students' : 'Saved. AI help is admins-only'); renderAdmin(); if (!exam) renderCard();
     };
     window.admAITest = async function() {
-        const out = byId('ai-test-out'), c = safeAllQuestions.find(q => q.type !== 'written');
+        const out = byId('ai-test-out'), c = scopedQuestions().find(q => q.type !== 'written');
         const url = byId('ai-endpoint').value.trim().replace(/\/+$/, '');
         if (!url) { out.innerHTML = '<span class="ai-err">Enter the Worker URL first.</span>'; return; }
         if (!c) { out.innerHTML = '<span class="ai-err">There is no multiple-choice question to test with.</span>'; return; }
@@ -2184,6 +2297,8 @@ html, body {
             return snap.docs.map(d => { const x = d.data(); return { ...x, id: d.id, updatedMs: tsMs(x.updatedAt), updatedAt: undefined }; });
         },
         async saveLecture(id, data) { await setDoc(doc(db, "lectures", id), { ...data, updatedAt: serverTimestamp() }, { merge: true }); },
+        async fetchSubjects() { const snap = await getDocs(collection(db, "subjects")); return snap.docs.map(d => { const x = d.data(); return { ...x, id: d.id, updatedAt: undefined }; }); },
+        async saveSubject(id, data) { await setDoc(doc(db, "subjects", id), { ...data, updatedAt: serverTimestamp() }, { merge: true }); },
         async getAiConfig() { try { const s = await getDoc(doc(db, "config", "ai")); return s.exists() ? s.data() : null; } catch (e) { return null; } },
         async saveAiConfig(d) { await setDoc(doc(db, "config", "ai"), { ...d, updatedAt: serverTimestamp() }, { merge: true }); },
         getUid() { return auth.currentUser ? auth.currentUser.uid : ''; },

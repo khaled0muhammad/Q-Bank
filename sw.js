@@ -1,4 +1,4 @@
-/* Service worker for the Pediatrics Question Bank: lets the app open and work without internet.
+/* Service worker for Q-Bank: lets the app open and work without internet.
  *
  *  - The site's own files (index.html, questions_data.js, ...) are fetched from the network first so updates arrive
  *    as soon as you are online, and fall back to the saved copy when you are not.
@@ -7,7 +7,7 @@
  *
  * Keep this file in the same folder as index.html. It does not need editing when you deploy new questions or a new index.html.
  */
-const VERSION = 'v1';
+const VERSION = 'v2';   // bumped for the multi-subject build so installed apps pick up the new shell
 const SHELL = 'qbank-shell-' + VERSION;
 const EXT = 'qbank-ext-' + VERSION;
 const NETWORK_TIMEOUT_MS = 4000;
