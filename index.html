@@ -117,6 +117,16 @@ html, body {
 .filter-btn:hover { border-color: var(--border); color: var(--text); }
 .filter-btn.active { background: var(--teal-dim); border-color: var(--teal); color: var(--teal); }
 .filter-sep { width: 1px; height: 18px; background: var(--border2); margin: 0 4px; flex-shrink: 0; }
+.source-toggle { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 320px; padding: 5px 12px; }
+.source-toggle-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.source-chevron { flex-shrink: 0; color: var(--text3); font-size: 10px; transition: transform .15s; }
+.source-toggle.open { border-color: var(--teal); color: var(--text); }
+.source-toggle.open .source-chevron { transform: rotate(180deg); color: var(--teal); }
+.source-panel { display: none; padding: 10px 20px 12px; border-bottom: 1px solid var(--border2); background: var(--bg); flex-shrink: 0; max-height: 40vh; overflow-y: auto; }
+.source-panel.open { display: block; }
+.source-panel::-webkit-scrollbar { width: 5px; }
+.source-panel::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+.source-chips { flex-wrap: wrap; gap: 6px; }
 
 /* ── PROGRESS BAR ─────────────────────────────── */
 .progress-strip { height: 3px; background: var(--bg3); flex-shrink: 0; position: relative; }
@@ -247,10 +257,11 @@ html, body {
   .btn-icon:not(.hamburger) { order: 4; flex: 1 1 20%; justify-content: center; padding: 8px 4px; font-size: 11px; }
   .topbar-meta { display: none; }
 
-  .filters-bar { flex-wrap: nowrap; padding: 10px 12px; gap: 6px; }
+  .filters-bar { flex-wrap: wrap; padding: 10px 12px; gap: 6px; }
   .filters-bar .filter-label { display: none; }
   .filters-bar .filter-sep { display: none; }
-  #source-btns { flex: 1 1 45%; }
+  .source-toggle { flex: 1 1 auto; max-width: none; justify-content: space-between; }
+  .source-panel { padding: 10px 12px 12px; max-height: 45vh; }
 
   .card-area { padding: 16px 12px; }
   .card-header { flex-wrap: wrap; padding: 12px; gap: 6px; }
@@ -270,9 +281,6 @@ html, body {
 
 /* ── SOURCE BUTTONS / EXAM / ADMIN / SUMMARIES ─────────────── */
 .src-btns { display: flex; gap: 8px; align-items: center; flex-wrap: nowrap; }
-#source-btns { flex: 1 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; padding-bottom: 2px; -webkit-overflow-scrolling: touch; scrollbar-width: thin; }
-#source-btns::-webkit-scrollbar { height: 4px; }
-#source-btns::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
 #type-btns { flex: 0 0 auto; }
 .choice-btn.selected { border-color: var(--teal); background: var(--teal-dim); color: var(--text); }
 .choice-btn.selected .choice-letter { background: var(--teal); color: #0d1117; border-color: var(--teal); font-weight: 600; }
@@ -417,13 +425,15 @@ html, body {
       </div>
 
       <div class="filters-bar">
-        <span class="filter-label">Source:</span>
-        <div class="src-btns" id="source-btns"></div>
+        <button class="filter-btn source-toggle" id="source-toggle" onclick="toggleSourcePanel()" aria-expanded="false" aria-controls="source-panel" title="Choose a question source"><span class="source-toggle-label" id="source-toggle-label">Source: All</span><span class="source-chevron" aria-hidden="true">▾</span></button>
         <div class="src-btns" id="type-btns"></div>
         <div class="filter-sep"></div>
         <span class="filter-label">Order:</span>
         <button class="filter-btn active" data-order="random" onclick="setOrder(this,'random')">Random</button>
         <button class="filter-btn" data-order="sequential" onclick="setOrder(this,'sequential')">Sequential</button>
+      </div>
+      <div class="source-panel" id="source-panel">
+        <div class="src-btns source-chips" id="source-btns"></div>
       </div>
 
       <div class="progress-strip"><div class="progress-fill" id="prog-fill" style="width:0%"></div></div>
@@ -845,6 +855,7 @@ html, body {
 
     window.setSource = function(src) {
         if (exam) exitExam(true);
+        setSourcePanel(false);
         filterSource = src || '';
         if (filterLecture && !poolQuestions().some(q => q.lecture === filterLecture)) filterLecture = null;
         syncSourceButtons(); buildSidebar(); loadDeck(); scheduleSave();
@@ -1164,7 +1175,17 @@ html, body {
             getSources().map(s => `<button class="filter-btn" data-src="${esc(s)}" onclick="setSource(this.dataset.src)">${esc(s)}</button>`).join('');
         syncSourceButtons();
     }
-    function syncSourceButtons() { document.querySelectorAll('#source-btns [data-src]').forEach(b => b.classList.toggle('active', b.dataset.src === filterSource)); }
+    function syncSourceButtons() {
+        document.querySelectorAll('#source-btns [data-src]').forEach(b => b.classList.toggle('active', b.dataset.src === filterSource));
+        const label = byId('source-toggle-label'); if (label) label.textContent = 'Source: ' + (filterSource || 'All');
+        const toggle = byId('source-toggle'); if (toggle) toggle.classList.toggle('active', !!filterSource);
+    }
+    function setSourcePanel(open) {
+        const panel = byId('source-panel'), toggle = byId('source-toggle');
+        if (panel) panel.classList.toggle('open', open);
+        if (toggle) { toggle.classList.toggle('open', open); toggle.setAttribute('aria-expanded', open ? 'true' : 'false'); }
+    }
+    window.toggleSourcePanel = function() { const panel = byId('source-panel'); setSourcePanel(!(panel && panel.classList.contains('open'))); };
 
     // ═══════════════ ADMIN PANEL ═══════════════
     const adm = { tab: 'questions', editing: null, f: { lecture: '', source: '', text: '' }, sumEditing: null, sums: [], lastSource: '', pending: [] };
@@ -1847,6 +1868,7 @@ html, body {
     function updateExamButton() { const b = byId('btn-exam'); if (b) b.textContent = '📝 Exam' + (examSaved && examSaved.subjectId === currentSubjectId ? ' ⏸' : ''); }
     function enterExamUI(title, meta) {
         document.querySelector('.filters-bar').style.display = 'none';
+        setSourcePanel(false);
         byId('nav-score').style.display = 'none'; byId('exam-controls').style.display = 'flex';
         byId('deck-title').textContent = title; byId('deck-meta').textContent = meta;
         closeExamSetup(); closeExamResult(); renderCard(); updateNav(); updateExamBar(); updateExamButton();
