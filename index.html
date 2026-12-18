@@ -434,7 +434,7 @@ html, body {
         <button class="filter-btn" data-order="sequential" onclick="setOrder(this,'sequential')">Sequential</button>
       </div>
       <div class="source-panel" id="source-panel">
-        <div class="src-btns source-chips" id="source-btns"></div>
+        <div class="src-btns source-chips" id="source-btns"></div><div style="margin-top:10px;text-align:right"><button class="filter-btn" onclick="toggleSourcePanel()">Done</button></div>
       </div>
 
       <div class="progress-strip"><div class="progress-fill" id="prog-fill" style="width:0%"></div></div>
@@ -591,7 +591,7 @@ html, body {
         if (!subjectById(id) || id === currentSubjectId) { if (window.innerWidth < 768) closeSidebar(); return; }
         if (exam) exitExam(true);
         currentSubjectId = id;
-        filterLecture = null; filterSource = ''; filterType = '';
+        filterLecture = null; filterSources = []; filterType = '';
         adm.f = { lecture: '', source: '', text: '' }; adm.editing = null; adm.sumEditing = null; adm.impLecture = '';
         summariesCache = [];
         buildSubjectPicker(); buildSourceButtons(); buildTypeButtons(); buildSidebar();
@@ -599,7 +599,8 @@ html, body {
         if (window.innerWidth < 768) closeSidebar();
         scheduleSave();
     };
-    let deck = [], idx = 0, shuffleMode = true, filterLecture = null, filterSource = '', filterType = '';
+    let deck = [], idx = 0, shuffleMode = true, filterLecture = null, filterSources = [], filterType = '';
+    const sourceLabel = () => filterSources.length === 0 ? 'All' : filterSources.length === 1 ? filterSources[0] : filterSources.length + ' selected';
     let writtenShown = new Set();
     let mcqAnswers = {}, sessionCorrect = 0, sessionWrong = 0, syncTimeout = null;
     let safeAllQuestions = [];
@@ -613,7 +614,7 @@ html, body {
         exam = null; examSaved = null; examHistory = [];
         // start every sign-in from a clean slate so a previous user's progress can never leak into the next one
         mcqAnswers = {}; wrongBank = []; questionNotes = {}; writtenShown = new Set();
-        filterLecture = null; filterSource = ''; filterType = ''; shuffleMode = true; idx = 0; currentSubjectId = SEED_SUBJECTS[0].id;
+        filterLecture = null; filterSources = []; filterType = ''; shuffleMode = true; idx = 0; currentSubjectId = SEED_SUBJECTS[0].id;
         // Everything that needs the network runs in parallel, each with a timeout, and is skipped when the device is offline.
         const cloudP = (window._loadFromFirebase && online()) ? netTry(() => window._loadFromFirebase(), null) : Promise.resolve(null);
         const adminP = (window._fb && online()) ? netTry(() => window._fb.isAdmin(), false) : Promise.resolve(false);
@@ -637,7 +638,7 @@ html, body {
             wrongBank = (data.wrongBank || []).filter(id => validIds.has(id));
             questionNotes = keepValid(data.questionNotes);
             filterLecture = validLectures.has(data.filterLecture) ? data.filterLecture : null;
-            filterSource = getSources().includes(data.filterSource) ? data.filterSource : '';
+            filterSources = (Array.isArray(data.filterSources) ? data.filterSources : data.filterSource ? [data.filterSource] : []).filter(s => getSources().includes(s));
             filterType = (data.filterType === 'written' && scopedQuestions().some(q => q.type === 'written')) || data.filterType === 'mcq' ? data.filterType : '';
             shuffleMode = data.shuffleMode !== undefined ? data.shuffleMode : true;
             idx = parseInt(data.idx, 10);
@@ -685,7 +686,7 @@ html, body {
     function buildDeck() {
         let cards = scopedQuestions().slice();
         if (filterLecture) cards = cards.filter(c => c.lecture === filterLecture);
-        if (filterSource) cards = cards.filter(c => c.source === filterSource);
+        if (filterSources.length) cards = cards.filter(c => filterSources.includes(c.source));
         if (filterType) cards = cards.filter(c => (c.type || 'mcq') === filterType);
         if (shuffleMode) cards = shuffleArray(cards);
         return cards;
@@ -851,13 +852,14 @@ html, body {
         document.getElementById('btn-notebook').textContent = `📓 Notebook${totalItems ? ' ('+totalItems+')' : ''}`;
     }
 
-    function updateTitle() { document.getElementById('deck-title').textContent = subjectTitle() + ' · ' + (filterLecture || 'All Questions') + (filterSource ? ' · ' + filterSource : '') + (filterType ? ' · ' + (filterType === 'written' ? 'Written' : 'MCQ') : ''); }
+    function updateTitle() { document.getElementById('deck-title').textContent = subjectTitle() + ' · ' + (filterLecture || 'All Questions') + (filterSources.length ? ' · ' + sourceLabel() : '') + (filterType ? ' · ' + (filterType === 'written' ? 'Written' : 'MCQ') : ''); }
     function updateMeta() { document.getElementById('deck-meta').textContent = `${deck.length} questions`; }
 
     window.setSource = function(src) {
         if (exam) exitExam(true);
-        setSourcePanel(false);
-        filterSource = src || '';
+        if (!src) filterSources = [];
+        else if (filterSources.includes(src)) filterSources = filterSources.filter(s => s !== src);
+        else filterSources = [...filterSources, src];
         if (filterLecture && !poolQuestions().some(q => q.lecture === filterLecture)) filterLecture = null;
         syncSourceButtons(); buildSidebar(); loadDeck(); scheduleSave();
     };
@@ -869,7 +871,7 @@ html, body {
     };
     // questions matching the source + type filters (the lecture list counts follow these)
     function poolQuestions() {
-        return scopedQuestions().filter(q => (!filterSource || q.source === filterSource) && (!filterType || (q.type || 'mcq') === filterType));
+        return scopedQuestions().filter(q => (!filterSources.length || filterSources.includes(q.source)) && (!filterType || (q.type || 'mcq') === filterType));
     }
     function buildTypeButtons() {
         const box = byId('type-btns');
@@ -887,14 +889,14 @@ html, body {
         loadDeck(); scheduleSave();
     };
     window.toggleShuffle = function(btn) { window.setOrder(null, shuffleMode ? 'sequential' : 'random'); };
-    window.clearFilters = function() { if (exam) exitExam(true); filterLecture = null; filterSource = ''; filterType = ''; syncSourceButtons(); syncTypeButtons(); buildSidebar(); loadDeck(); scheduleSave(); };
+    window.clearFilters = function() { if (exam) exitExam(true); filterLecture = null; filterSources = []; filterType = ''; syncSourceButtons(); syncTypeButtons(); buildSidebar(); loadDeck(); scheduleSave(); };
 
     function buildSidebar() {
         const list = document.getElementById('sb-list');
         const pool = poolQuestions();
         const counts = {}; pool.forEach(c => counts[c.lecture] = (counts[c.lecture] || 0) + 1);
         const lectures = Object.keys(counts).sort();
-        document.getElementById('sb-section-label').textContent = (filterSource || filterType) ? `Lectures · ${[filterSource, filterType === 'written' ? 'Written' : filterType === 'mcq' ? 'MCQ' : ''].filter(Boolean).join(' · ')}` : 'Lectures';
+        document.getElementById('sb-section-label').textContent = (filterSources.length || filterType) ? `Lectures · ${[filterSources.length ? sourceLabel() : '', filterType === 'written' ? 'Written' : filterType === 'mcq' ? 'MCQ' : ''].filter(Boolean).join(' · ')}` : 'Lectures';
         let html = `<li class="sb-item sb-all ${!filterLecture ? 'active' : ''}" onclick="selectLecture(null)"><span class="sb-item-name">All Lectures</span><span class="sb-item-cnt">${pool.length}</span></li>`;
         lectures.forEach(lec => { html += `<li class="sb-item ${filterLecture === lec ? 'active' : ''}" data-lec="${esc(lec)}" onclick="selectLecture(this.dataset.lec)"><span class="sb-item-name">${esc(lec)}</span><span class="sb-item-cnt">${counts[lec]}</span></li>`; });
         if (!lectures.length) html += `<li class="sb-item" style="cursor:default"><span class="sb-item-name">No lectures yet</span></li>`;
@@ -963,7 +965,7 @@ html, body {
         
         wrongCards.forEach(c => { delete mcqAnswers[c.id]; writtenShown.delete(c.id); });
         deck = shuffleMode ? shuffleArray(wrongCards) : wrongCards;
-        idx = 0; filterLecture = null; filterSource = ''; filterType = ''; syncSourceButtons(); syncTypeButtons(); recalculateSessionScore();
+        idx = 0; filterLecture = null; filterSources = []; filterType = ''; syncSourceButtons(); syncTypeButtons(); recalculateSessionScore();
         document.getElementById('deck-title').textContent = `Practice: Wrong Questions`;
         document.getElementById('deck-meta').textContent = `${wrongCards.length} saved`;
         buildSidebar(); closeNotebookPanel(); renderCard(); updateNav(); toast('Practicing wrong questions'); scheduleSave();
@@ -972,7 +974,7 @@ html, body {
     window.goToCard = function(cardId) {
         const c = scopedQuestions().find(q => q.id === cardId); if (!c) return;
         if (exam) exitExam(true);
-        filterLecture = c.lecture; filterSource = ''; filterType = ''; syncSourceButtons(); syncTypeButtons(); deck = buildDeck();
+        filterLecture = c.lecture; filterSources = []; filterType = ''; syncSourceButtons(); syncTypeButtons(); deck = buildDeck();
         idx = Math.max(0, deck.findIndex(q => q.id === cardId));
         buildSidebar(); closeNotebookPanel(); updateTitle(); updateMeta(); renderCard(); updateNav();
     };
@@ -1041,7 +1043,7 @@ html, body {
         setSyncDot('syncing');
         clearTimeout(syncTimeout);
         syncTimeout = setTimeout(async () => {
-            const dataToSave = { mcqAnswers, wrongBank, questionNotes, subjectId: currentSubjectId, filterLecture, filterSource, filterType, shuffleMode, idx,
+            const dataToSave = { mcqAnswers, wrongBank, questionNotes, subjectId: currentSubjectId, filterLecture, filterSources, filterType, shuffleMode, idx,
                 examSaved: examSaved ? { ids: examSaved.ids, a: packAnswers(examSaved.ids, examSaved.answers), t: examSaved.t || 0, s: examSaved.s || '', l: examSaved.l || [], subjectId: examSaved.subjectId || currentSubjectId } : null,
                 examHistory };
             try { localStorage.setItem(lsKey(), JSON.stringify(dataToSave)); } catch(e) {}
@@ -1156,8 +1158,8 @@ html, body {
         rebuildBank();
     }
     function refreshAfterBankChange() {
-        if (filterSource && !getSources().includes(filterSource)) filterSource = '';
-        if (filterLecture && !scopedQuestions().some(q => q.lecture === filterLecture && (!filterSource || q.source === filterSource))) filterLecture = null;
+        filterSources = filterSources.filter(s => getSources().includes(s));
+        if (filterLecture && !scopedQuestions().some(q => q.lecture === filterLecture && (!filterSources.length || filterSources.includes(q.source)))) filterLecture = null;
         buildSubjectPicker();
         buildSourceButtons(); buildTypeButtons(); buildSidebar(); if (!exam) loadDeck(true);
     }
@@ -1177,9 +1179,9 @@ html, body {
         syncSourceButtons();
     }
     function syncSourceButtons() {
-        document.querySelectorAll('#source-btns [data-src]').forEach(b => b.classList.toggle('active', b.dataset.src === filterSource));
-        const label = byId('source-toggle-label'); if (label) label.textContent = 'Source: ' + (filterSource || 'All');
-        const toggle = byId('source-toggle'); if (toggle) toggle.classList.toggle('active', !!filterSource);
+        document.querySelectorAll('#source-btns [data-src]').forEach(b => b.classList.toggle('active', b.dataset.src === '' ? filterSources.length === 0 : filterSources.includes(b.dataset.src)));
+        const label = byId('source-toggle-label'); if (label) label.textContent = 'Source: ' + sourceLabel();
+        const toggle = byId('source-toggle'); if (toggle) toggle.classList.toggle('active', filterSources.length > 0);
     }
     function setSourcePanel(open) {
         const panel = byId('source-panel'), toggle = byId('source-toggle');
@@ -1900,7 +1902,7 @@ html, body {
         byId('exam-body').innerHTML = `
             ${examSavedHtml()}<div class="adm-help">Choose lectures and how many questions (exams use multiple-choice questions only). Answers are hidden until you finish; your results are then added to your progress and wrong bank.</div>
             <label class="adm-label">Source</label>
-            <select id="ex-source" class="adm-sel" style="width:100%" onchange="examRecalc()"><option value="">All sources</option>${getSources().map(s => `<option value="${esc(s)}" ${s === filterSource ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>
+            <select id="ex-source" class="adm-sel" style="width:100%" onchange="examRecalc()"><option value="">All sources</option>${getSources().map(s => `<option value="${esc(s)}" ${filterSources.length === 1 && s === filterSources[0] ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>
             <div class="adm-toolbar" style="margin-top:14px"><label class="adm-label" style="margin:0;flex:1">Lectures</label><button class="btn-icon" onclick="examSelectAll(true)">Select all</button><button class="btn-icon" onclick="examSelectAll(false)">Clear</button></div>
             <div id="ex-lectures"></div>
             <label class="adm-label">Number of questions</label>
@@ -2059,7 +2061,7 @@ html, body {
             <div class="adm-toolbar" style="margin-top:14px"><label class="adm-label" style="margin:0;flex:1">Lectures</label><button class="btn-icon" onclick="pdfSelectAll(true)">Select all</button><button class="btn-icon" onclick="pdfSelectAll(false)">Clear</button></div>
             <div id="pdf-lectures"></div>
             <div class="adm-two" style="grid-template-columns:1fr ${hasWritten ? '1fr' : ''}">
-                <div><label class="adm-label">Source</label><select id="pdf-source" class="adm-sel" style="width:100%" onchange="pdfRecalc()"><option value="">All sources</option>${getSources().map(x => `<option value="${esc(x)}" ${x === filterSource ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>
+                <div><label class="adm-label">Source</label><select id="pdf-source" class="adm-sel" style="width:100%" onchange="pdfRecalc()"><option value="">All sources</option>${getSources().map(x => `<option value="${esc(x)}" ${filterSources.length === 1 && x === filterSources[0] ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>
                 ${hasWritten ? `<div><label class="adm-label">Type</label><select id="pdf-type" class="adm-sel" style="width:100%" onchange="pdfRecalc()"><option value="">All types</option><option value="mcq">Multiple choice</option><option value="written">Written</option></select></div>` : ''}
             </div>
             <label class="adm-label">Answers</label>

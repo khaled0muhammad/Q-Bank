@@ -7,7 +7,7 @@
  *
  * Keep this file in the same folder as index.html. It does not need editing when you deploy new questions or a new index.html.
  */
-const VERSION = 'v6';   // bumped for minimizable source panel
+const VERSION = 'v7';   // bumped for multi-select source filter
 const SHELL = 'qbank-shell-' + VERSION;
 const EXT = 'qbank-ext-' + VERSION;
 const NETWORK_TIMEOUT_MS = 4000;
