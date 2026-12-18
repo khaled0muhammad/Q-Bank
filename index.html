@@ -1328,7 +1328,7 @@ html, body {
         bankMap.forEach(q => { total[q.lectureId] = (total[q.lectureId] || 0) + 1; if (q.hidden) hid[q.lectureId] = (hid[q.lectureId] || 0) + 1; });
         byId('adm-content').innerHTML = `
             <div class="adm-toolbar"><input id="lec-new" class="adm-in adm-grow" placeholder="New lecture title" onkeydown="if (event.key === 'Enter') admLecAdd()"><button class="btn-primary" style="width:auto" onclick="admLecAdd()">+ Add lecture</button></div>
-            <div class="adm-toolbar"><button class="btn-icon" onclick="admApplyOfficialLectures()">Apply official lecture list</button><span class="adm-count" style="margin:0">One-time migration for ALL subjects: renames/merges lectures to the official 5th-year list (extras merged into the closest lecture, no questions deleted). Safe to re-run.</span></div>
+            <div class="adm-toolbar"><button class="btn-icon" id="official-btn" onclick="admApplyOfficialLectures()">Apply official lecture list</button><span class="adm-count" style="margin:0">One-time migration for ALL subjects: renames/merges lectures to the official 5th-year list (extras merged into the closest lecture, no questions deleted). Safe to re-run.</span></div><div id="official-plan" class="adm-help" style="display:none;white-space:pre-line;margin:8px 0"></div>
             <div class="adm-count">${scopedLectures().length} lecture${scopedLectures().length === 1 ? '' : 's'} in ${esc(subjectTitle())} · a new lecture appears for students once it has a visible question</div>
             ${scopedLectures().map(l => `<div class="adm-row"><div class="adm-row-main"><div class="wq-stem">${esc(l.title)}</div>
                 <div class="wq-meta"><span class="wq-lec">${total[l.id] || 0} question${(total[l.id] || 0) === 1 ? '' : 's'}${hid[l.id] ? ` · ${hid[l.id]} hidden` : ''}</span></div></div>
@@ -1525,7 +1525,8 @@ html, body {
             `• ${sm.questionsMoved} question(s) moved to their official lecture (sources unchanged, nothing deleted)\n` +
             (sm.unmapped.length ? `\nNot in the official list, left untouched:\n${sm.unmapped.join('\n')}\n` : '') +
             `\nThis writes to the live bank for every student.`;
-        if (!confirm(msg)) return;
+        if (!window._officialArmed) { window._officialArmed = true; const p = byId('official-plan'); if (p) { p.style.display = 'block'; p.textContent = msg + '\n\nClick "Confirm — apply now" to write these changes.'; } const b = byId('official-btn'); if (b) b.textContent = 'Confirm — apply now'; return; }
+        window._officialArmed = false;
         try { await window._fb.batchWrite(plan.ops); } catch (e) { toast(adminErrorText(e)); return; }
         plan.ops.filter(o => o.col === 'lectures' && o.data.deleted).forEach(o => lecMap.delete(o.id));
         plan.finalLectures.forEach(l => lecMap.set(l.id, l));
