@@ -111,9 +111,9 @@ html, body {
 .btn-icon.active { background: var(--teal-dim); border-color: var(--teal); color: var(--teal); }
 
 /* ── FILTERS BAR ─────────────────────────────── */
-.filters-bar { padding: 10px 20px; border-bottom: 1px solid var(--border2); display: flex; gap: 8px; align-items: center; flex-wrap: wrap; background: var(--bg); flex-shrink: 0; }
-.filter-label { font-family: var(--mono); font-size: 10px; color: var(--text3); letter-spacing: .08em; text-transform: uppercase; }
-.filter-btn { background: var(--bg2); border: 1px solid var(--border2); color: var(--text2); padding: 4px 10px; border-radius: 5px; font-size: 11.5px; cursor: pointer; transition: all .15s; font-family: var(--sans); white-space: nowrap; }
+.filters-bar { padding: 10px 20px; border-bottom: 1px solid var(--border2); display: flex; gap: 8px; align-items: center; flex-wrap: nowrap; background: var(--bg); flex-shrink: 0; min-width: 0; }
+.filter-label { font-family: var(--mono); font-size: 10px; color: var(--text3); letter-spacing: .08em; text-transform: uppercase; flex-shrink: 0; }
+.filter-btn { flex-shrink: 0; background: var(--bg2); border: 1px solid var(--border2); color: var(--text2); padding: 4px 10px; border-radius: 5px; font-size: 11.5px; cursor: pointer; transition: all .15s; font-family: var(--sans); white-space: nowrap; }
 .filter-btn:hover { border-color: var(--border); color: var(--text); }
 .filter-btn.active { background: var(--teal-dim); border-color: var(--teal); color: var(--teal); }
 .filter-sep { width: 1px; height: 18px; background: var(--border2); margin: 0 4px; flex-shrink: 0; }
@@ -247,8 +247,10 @@ html, body {
   .btn-icon:not(.hamburger) { order: 4; flex: 1 1 20%; justify-content: center; padding: 8px 4px; font-size: 11px; }
   .topbar-meta { display: none; }
 
-  .filters-bar { overflow-x: auto; flex-wrap: nowrap; padding: 10px 12px; -webkit-overflow-scrolling: touch; }
-  .filters-bar::-webkit-scrollbar { display: none; }
+  .filters-bar { flex-wrap: nowrap; padding: 10px 12px; gap: 6px; }
+  .filters-bar .filter-label { display: none; }
+  .filters-bar .filter-sep { display: none; }
+  #source-btns { flex: 1 1 45%; }
 
   .card-area { padding: 16px 12px; }
   .card-header { flex-wrap: wrap; padding: 12px; gap: 6px; }
@@ -267,7 +269,11 @@ html, body {
 }
 
 /* ── SOURCE BUTTONS / EXAM / ADMIN / SUMMARIES ─────────────── */
-.src-btns { display: contents; }
+.src-btns { display: flex; gap: 8px; align-items: center; flex-wrap: nowrap; }
+#source-btns { flex: 1 1 auto; min-width: 0; overflow-x: auto; overflow-y: hidden; padding-bottom: 2px; -webkit-overflow-scrolling: touch; scrollbar-width: thin; }
+#source-btns::-webkit-scrollbar { height: 4px; }
+#source-btns::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+#type-btns { flex: 0 0 auto; }
 .choice-btn.selected { border-color: var(--teal); background: var(--teal-dim); color: var(--text); }
 .choice-btn.selected .choice-letter { background: var(--teal); color: #0d1117; border-color: var(--teal); font-weight: 600; }
 .card-type { font-family: var(--mono); font-size: 10.5px; color: var(--yellow); background: var(--yellow-dim); padding: 2px 7px; border-radius: 4px; }
@@ -1322,6 +1328,7 @@ html, body {
         bankMap.forEach(q => { total[q.lectureId] = (total[q.lectureId] || 0) + 1; if (q.hidden) hid[q.lectureId] = (hid[q.lectureId] || 0) + 1; });
         byId('adm-content').innerHTML = `
             <div class="adm-toolbar"><input id="lec-new" class="adm-in adm-grow" placeholder="New lecture title" onkeydown="if (event.key === 'Enter') admLecAdd()"><button class="btn-primary" style="width:auto" onclick="admLecAdd()">+ Add lecture</button></div>
+            <div class="adm-toolbar"><button class="btn-icon" onclick="admApplyOfficialLectures()">Apply official lecture list</button><span class="adm-count" style="margin:0">One-time migration for ALL subjects: renames/merges lectures to the official 5th-year list (extras merged into the closest lecture, no questions deleted). Safe to re-run.</span></div>
             <div class="adm-count">${scopedLectures().length} lecture${scopedLectures().length === 1 ? '' : 's'} in ${esc(subjectTitle())} · a new lecture appears for students once it has a visible question</div>
             ${scopedLectures().map(l => `<div class="adm-row"><div class="adm-row-main"><div class="wq-stem">${esc(l.title)}</div>
                 <div class="wq-meta"><span class="wq-lec">${total[l.id] || 0} question${(total[l.id] || 0) === 1 ? '' : 's'}${hid[l.id] ? ` · ${hid[l.id]} hidden` : ''}</span></div></div>
@@ -1351,6 +1358,180 @@ html, body {
         ops.push({ col: 'lectures', id, data: { deleted: true, title: l.title, order: l.order, subjectId: l.subjectId || LEGACY_SUBJECT } });
         try { await window._fb.batchWrite(ops); } catch (e) { toast(adminErrorText(e)); return; }
         qs.forEach(q => bankMap.delete(q.id)); lecMap.delete(id); rebuildLectures(); rebuildBank(); refreshAfterBankChange(); renderAdmin(); toast('Lecture deleted');
+    };
+
+
+    // ---- Official lecture list migration (one-time, admin-only, idempotent) ----
+    // Source of truth: Khaled's 5th Year (9th Term) lecture list. Each entry:
+    // [official title, [current bank titles that rename/merge into it]].
+    // A source may be { subject, title } for the one cross-subject move
+    // (Special Surgery "Peripheral nerve injury" -> Emergency "Peripheral nerves entrapment").
+    const OFFICIAL_LECTURES = {
+        ophthalmology: [
+            ['Anatomy and Physiology of the eye', ['Anatomy and Physiology of eye']],
+            ['Eyelid inflammations and Lid Malposition', ['Eyelid Inflammation', 'Eyelid Malpositions']],
+            ['Conjunctivitis', ['Conjunctiva']],
+            ['Orbit', ['Orbit']],
+            ['Lacrimal system', ['Lacrimal System']],
+            ['Cornea & Keratitis', ['Cornea']],
+            ['Glaucoma', ['Glaucoma']],
+            ['Acquired cataract', ['Cataract']],
+            ['Uveal tract', ['Uveal tract']],
+            ['Strabismus', ['Strabismus']],
+            ['Refractive errors', ['Errors of refraction']],
+            ['Investigative Ophthalmology', ['Investigations']],
+            ['Retina', ['Retina']],
+            ['Disorders of the visual pathway and optic nerve', ['Visual pathway', 'Optic nerve']],
+            ['Disorders of the optic nerve', []],
+            ['Ocular Trauma and emergencies', ['Trauma and emergency']]
+        ],
+        urology: [
+            ['Symptoms and signs of GU diseases', ['Symptoms and Signs']],
+            ['Urinary tract infections', ['Urinary Tract Infection']],
+            ['Urinary stones', ['Urinary Stones']],
+            ['Obstructive Uropathy', ['Obstructive Uropathy', 'Urinary Tract Obstruction', 'Miscellaneous']],
+            ['Urological investigations and catheters', ['Urological Investigations and Catheters']],
+            ['Congenital anomalies of the urinary tract', ['Congenital Anomalies of UT']],
+            ['Bladder and prostate cancer', ['Bladder and Prostate Cancer']],
+            ['Andrology', ['Andrology']],
+            ['Voiding dysfunction', ['Voiding Dysfunction and Neuro-Urology']],
+            ['Renal & Bladder trauma', ['Renal and Bladder Trauma']],
+            ['Renal & Testicular Tumor', ['Renal and Testicular Tumors']],
+            ['Renal transplantation', ['Renal Transplantation']]
+        ],
+        orthopedics: [
+            ['ABCs, ATLS', ['ABCs and ATLs', 'Revision Mid 39']],
+            ['Upper limb trauma', ['Upper limb Trauma', 'Peripheral nerve injury']],
+            ['Lower limb trauma', ['Lower Limb trauma', 'Foot Disorders']],
+            ['Hip dislocation and pelvic fractures', ['Pelvis fractures and hip dislocation', 'Hip Disorders']],
+            ['Traumatic spine, cord injuries', ['spinal cord Injuries']],
+            ['Low back pain', ['Low back pain']],
+            ['Sport knee injuries', ['Sports knee injuries']],
+            ['Bone infections', ['Bone infections']],
+            ['Metabolic and degenerative arthritis', ['Metabolic and degenerative arthritis', 'AVN', 'Osteoarthritis']],
+            ['Common hand problems', ['Common Hand Problems']],
+            ['Obstetric brachial plexus injury', ['OBPP']],
+            ['Orthopedic emergencies', ['Orthopedic emergencies', 'Open Fractures']],
+            ['Bone tumors', ['Bone tumors']],
+            ['Pediatric orthopedic conditions', ['Pediatric Orthopedic', 'Clubfoot (CTEV)', 'Developmental Dysplasia of the Hip']]
+        ],
+        git_surgery: [
+            ['Esophagus', ['Esophagus']],
+            ['Stomach', ['Stomach', 'Bariatric Surgery']],
+            ['Peritoneum', ['Miscellaneous']],
+            ['Small intestine', ['Small Intestine', 'Intestinal Obstruction', 'Meckel’s Diverticulum', "Meckel's Diverticulum", 'Gastrointestinal Tuberculosis', 'Inflammatory Bowel Disease', 'Carcinoid Tumors', 'Neoplasms of Small Intestine', 'Enteric Fistula', 'Short Bowel Syndrome', 'Small Intestinal Diverticula', 'Superior Mesenteric Artery Syndrome', 'Pneumatosis Intestinalis', 'Enteric Fever', 'Small Intestine Transplantation', 'Small Bowel Resection and Anastomosis', 'Mesenteric Ischemia', 'Radiation Enteritis']],
+            ['Appendix', ['Appendix']],
+            ['Diseases of colon', ['Colon']],
+            ['Anorectal diseases', ['Anorectal']],
+            ['Gall bladder diseases and jaundice', ['Gallbladder and Biliary Surgery']],
+            ['Liver Diseases', ['Liver', 'Spleen', 'Pancreas']],
+            ['Portal hypertension', ['Portal Hypertension']],
+            ['Pediatric GIT diseases', ['Pediatric GIT Surgery', 'Intestinal Atresia and Duplication']],
+            ['Hirschsprung disease - Anus', []]
+        ],
+        special_surgery: [
+            ['Burn Injuries', ['Burns']],
+            ['DVT', ['DVT']],
+            ['Acute Ischemia', ['Acute Limb ischemia']],
+            ['Empyema Thoracis', ['Empyema']],
+            ['Vascular Occlusive diseases', ['Vaso-occlusive diseases']],
+            ['Hemangioma and Vascular Malformation', ['Vascular malformation']],
+            ['Spinal cord compression', ['Spinal cord compression', 'Disc Prolapse']],
+            ['Hydrocephalus and Spina bifida', ['Hydrocephalus']],
+            ['PAD (Peripheral Arterial Diseases)', ['PAD']],
+            ['Varicose veins and leg ulcers', ['Varicose veins']],
+            ['Reconstruction', ['Skin Grafts and flaps', 'Plastic Surgery']],
+            ['Skin Tumors and D.D of skin ulcers', ['Skin Tumors']],
+            ['Neural tube defects', []],
+            ['Brain space occupying lesions', ['Brain Tumors', 'Head injuries']],
+            ['Brain SOL and Revision', []],
+            ['Principles of Aortic aneurysm', ['Abdominal aortic aneurysm']],
+            ['Hemodialysis access', ['Hemodialysis']],
+            ['Suturing and dressing', []]
+        ],
+        emergency: [
+            ['Primary trauma survey', ['Primary & Secondary Trauma Survey', 'Chest Trauma', '36 Exam']],
+            ['Secondary survey in trauma', []],
+            ['Facial Trauma and Neck Trauma', ['Maxillofacial injuries']],
+            ['Abdominal Trauma 1', ['Abdominal Trauma', 'Vascular Emergency']],
+            ['Abdominal Trauma 2', []],
+            ['GIT Bleeding', ['GI bleeding']],
+            ['Acute Abdomen', ['Acute Abdomen', 'GIT Obstruction']],
+            ['Peripheral nerves entrapment', [{ subject: 'special_surgery', title: 'Peripheral nerve injury' }]],
+            ['Head and Spine trauma 1', ['Head injuries and Spinal Cord Compression']],
+            ['Head and Spine trauma 2', []]
+        ]
+    };
+    // Pure planner (unit-testable): given current lectures + questions, returns the
+    // Firestore ops to reach the official list. No writes happen here.
+    // __OFFICIAL_PLAN_START__
+    function planOfficialLectureMigration(lectures, questions, idGen, official) {
+        const norm = t => String(t || '').trim().toLowerCase().replace(/\s+/g, ' ');
+        const byIdMap = new Map(lectures.map(l => [l.id, { ...l }]));
+        const claimed = new Set(), ops = [], assignments = [];
+        const summary = { created: 0, renamed: 0, merged: 0, questionsMoved: 0, unmapped: [] };
+        const finalLectures = new Map();
+        for (const subjectId of Object.keys(official)) {
+            official[subjectId].forEach(([title, sources], order) => {
+                const candidates = [];
+                const consider = (subj, name) => {
+                    const hit = [...byIdMap.values()].find(l => !claimed.has(l.id) && l.subjectId === subj && norm(l.title) === norm(name));
+                    if (hit && !candidates.includes(hit)) candidates.push(hit);
+                };
+                consider(subjectId, title);                       // already-official lecture (idempotent re-run)
+                (sources || []).forEach(src => typeof src === 'string' ? consider(subjectId, src) : consider(src.subject, src.title));
+                let target = candidates.find(l => l.subjectId === subjectId && norm(l.title) === norm(title)) || candidates[0] || null;
+                if (!target) {
+                    target = { id: idGen(title, subjectId), title, order, subjectId };
+                    byIdMap.set(target.id, target); summary.created++;
+                    ops.push({ col: 'lectures', id: target.id, data: { title, order, deleted: false, subjectId } });
+                } else if (target.title !== title || target.order !== order || target.subjectId !== subjectId) {
+                    if (target.title !== title || target.subjectId !== subjectId) summary.renamed++;
+                    ops.push({ col: 'lectures', id: target.id, data: { title, order, deleted: false, subjectId } });
+                    target = { ...target, title, order, subjectId }; byIdMap.set(target.id, target);
+                }
+                candidates.forEach(l => claimed.add(l.id)); claimed.add(target.id);
+                finalLectures.set(target.id, { id: target.id, title, order, subjectId });
+                const fromIds = new Set(candidates.map(l => l.id));
+                candidates.filter(l => l.id !== target.id).forEach(l => {
+                    summary.merged++;
+                    ops.push({ col: 'lectures', id: l.id, data: { deleted: true, title: l.title, order: l.order, subjectId: l.subjectId } });
+                });
+                questions.filter(q => fromIds.has(q.lectureId) && (q.lectureId !== target.id || q.subjectId !== subjectId)).forEach(q => {
+                    summary.questionsMoved++;
+                    assignments.push({ questionId: q.id, lectureId: target.id, subjectId, lecture: title });
+                    ops.push({ col: 'questions', id: q.id, data: { subjectId, lectureId: target.id, lecture: title, source: q.source, type: q.type === 'written' ? 'written' : 'mcq', q: q.q, modelAnswer: q.modelAnswer || '', choices: q.choices || [], ans: q.ans, reason: q.reason || '', ref: q.ref || '', diff: q.diff || '', hidden: !!q.hidden, order: q.order } });
+                });
+            });
+        }
+        lectures.forEach(l => { if (official[l.subjectId] && !claimed.has(l.id)) summary.unmapped.push(l.subjectId + ': ' + l.title); });
+        return { ops, assignments, summary, finalLectures: [...finalLectures.values()] };
+    }
+    // __OFFICIAL_PLAN_END__
+    window.admApplyOfficialLectures = async function() {
+        if (!isAdmin) return;
+        const usedIds = new Set(lecMap.keys());
+        const idGen = (title, subjectId) => {
+            let id = subjectId + '_' + (title.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 32) || 'lecture');
+            let base = id, n = 2; while (usedIds.has(id)) id = base + '_' + (n++);
+            usedIds.add(id); return id;
+        };
+        const plan = planOfficialLectureMigration([...lecMap.values()], [...bankMap.values()], idGen, OFFICIAL_LECTURES);
+        const sm = plan.summary;
+        if (!plan.ops.length) return toast('Official lecture list already applied — nothing to change');
+        const msg = `Apply the official lecture list to ALL subjects?\n\n` +
+            `• ${sm.created} lecture(s) created (official lectures with no questions yet stay hidden from students)\n` +
+            `• ${sm.renamed} lecture(s) renamed\n• ${sm.merged} extra lecture(s) merged away\n` +
+            `• ${sm.questionsMoved} question(s) moved to their official lecture (sources unchanged, nothing deleted)\n` +
+            (sm.unmapped.length ? `\nNot in the official list, left untouched:\n${sm.unmapped.join('\n')}\n` : '') +
+            `\nThis writes to the live bank for every student.`;
+        if (!confirm(msg)) return;
+        try { await window._fb.batchWrite(plan.ops); } catch (e) { toast(adminErrorText(e)); return; }
+        plan.ops.filter(o => o.col === 'lectures' && o.data.deleted).forEach(o => lecMap.delete(o.id));
+        plan.finalLectures.forEach(l => lecMap.set(l.id, l));
+        plan.assignments.forEach(a => { const q = bankMap.get(a.questionId); if (q) { q.lectureId = a.lectureId; q.subjectId = a.subjectId; q.lecture = a.lecture; } });
+        rebuildLectures(); rebuildBank(); refreshAfterBankChange(); renderAdmin();
+        toast(`Official list applied: ${sm.created} created, ${sm.renamed} renamed, ${sm.merged} merged, ${sm.questionsMoved} questions moved`);
     };
 
     // ---- Subjects tab: subjects are configurable data (Firestore `subjects` collection) ----

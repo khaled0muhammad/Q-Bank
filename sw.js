@@ -7,7 +7,7 @@
  *
  * Keep this file in the same folder as index.html. It does not need editing when you deploy new questions or a new index.html.
  */
-const VERSION = 'v2';   // bumped for the multi-subject build so installed apps pick up the new shell
+const VERSION = 'v3';   // bumped for scrollable source bar + official lecture list migration
 const SHELL = 'qbank-shell-' + VERSION;
 const EXT = 'qbank-ext-' + VERSION;
 const NETWORK_TIMEOUT_MS = 4000;
